@@ -1,0 +1,14 @@
+{
+  "company_director": "Прізвища Ім'я По батькові (родовий відмінок)",
+  "company_address": "00000, м. Місто, вул. Назва, 1",
+  "company_code": "00000000",
+  "company_iban": "UA000000000000000000000000000",
+  "company_vat": "000000000000",
+  "company_email": "office@example.com",
+  "company_phone": "000-000-00-00",
+  "manager_name": "Прізвище Ім'я",
+  "manager_phone": "0000000000",
+  "nb_rep": "",
+  "nb_proxy_number": "",
+  "nb_proxy_date": ""
+}

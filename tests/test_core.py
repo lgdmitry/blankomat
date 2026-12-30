@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import re
 import unittest
@@ -8,6 +9,7 @@ from pathlib import Path
 from blankomat.extract import extract
 from blankomat.fill import TEMPLATE, FillError, fill
 from blankomat.parse import merge, parse
+from blankomat.settings import KEYS
 from blankomat.validate import iban_ok, rnokpp_ok
 from blankomat.words import amount_words
 
@@ -85,6 +87,10 @@ class Core(unittest.TestCase):
                         r"\b0\d{2}[ -]?\d{3}[ -]?\d{2}[ -]?\d{2}\b"):
             self.assertIsNone(re.search(pattern, plain) or re.search("mailto:", xml), pattern)
         self.assertNotRegex(xml, r"<(dc:creator|cp:lastModifiedBy)>[^<]")
+
+    def test_settings_example(self):
+        example = Path(__file__).resolve().parent.parent / "settings.json.example"
+        self.assertEqual(list(json.loads(example.read_text(encoding="utf-8"))), KEYS)
 
     def test_bad_price(self):
         with self.assertRaises(FillError):
