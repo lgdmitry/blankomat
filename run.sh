@@ -1,0 +1,5 @@
+#!/bin/sh
+# Запуск на Linux (для разработки)
+cd "$(dirname "$0")" || exit 1
+[ -x .venv/bin/python ] || { python3 -m venv .venv && .venv/bin/pip install -r requirements.txt; } || exit 1
+exec .venv/bin/python app.py

@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blankomat: заполнение договора</title>
+<style>
+  :root { color-scheme: light dark; --line: #8886; --ok: #2e8b57; --warn: #c77700; --bad: #d33; }
+  body { font: 15px/1.45 system-ui, "Segoe UI", sans-serif; max-width: 980px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; } h2 { font-size: 17px; margin-top: 28px; }
+  #settings { margin-bottom: 14px; } summary { cursor: pointer; }
+  #drop { border: 2px dashed var(--line); border-radius: 10px; padding: 28px; text-align: center; cursor: pointer; }
+  #drop.over { border-color: var(--ok); }
+  .field { display: grid; grid-template-columns: 26px 200px 1fr; gap: 8px; align-items: start; margin: 8px 0; }
+  .field input[type=checkbox] { margin-top: 8px; width: 17px; height: 17px; }
+  input, button, select { font: inherit; padding: 6px 8px; box-sizing: border-box; }
+  input:not([type=checkbox]):not([type=file]) { width: 100%; border: 1px solid var(--line); border-radius: 6px; }
+  .field.empty input[type=text] { border-color: var(--warn); }
+  small { display: block; opacity: .75; }
+  .warn { color: var(--warn); opacity: 1; } .bad { color: var(--bad); opacity: 1; }
+  .alt { font-size: 13px; margin: 4px 4px 0 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+  label > span { display: block; font-size: 13px; opacity: .8; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 720px; }
+  td, th { padding: 3px; font-size: 13px; text-align: left; }
+  #go { font-size: 17px; padding: 10px 22px; margin: 24px 0 8px; }
+  pre { white-space: pre-wrap; border: 1px solid var(--line); padding: 8px; max-height: 260px; overflow: auto; }
+</style>
+</head>
+<body>
+<h1>Договір розміщення поштоматів (ФОП)</h1>
+
+<details id="settings">
+  <summary>Наши реквизиты и менеджер (заполняются один раз, хранятся на этом компьютере)</summary>
+  <div class="grid">
+    <label><span>Відповідальний менеджер</span><input type="text" id="manager_name"></label>
+    <label><span>Телефон менеджера</span><input type="text" id="manager_phone"></label>
+    <label><span>Представник в акті (кого: родовий відмінок)</span><input type="text" id="nb_rep"></label>
+    <label><span>Довіреність №</span><input type="text" id="nb_proxy_number"></label>
+    <label><span>Довіреність від</span><input type="date" id="nb_proxy_date"></label>
+    <label><span>Директор (кого: родовий відмінок)</span><input type="text" id="company_director"></label>
+    <label><span>Адреса компанії</span><input type="text" id="company_address"></label>
+    <label><span>ЄДРПОУ</span><input type="text" id="company_code"></label>
+    <label><span>IBAN компанії</span><input type="text" id="company_iban"></label>
+    <label><span>ІПН</span><input type="text" id="company_vat"></label>
+    <label><span>Email компанії</span><input type="text" id="company_email"></label>
+    <label><span>Телефон компанії</span><input type="text" id="company_phone"></label>
+  </div>
+  <small id="saved"></small>
+</details>
+
+<div id="drop">Перетащите сюда все документы КА или нажмите, чтобы выбрать<small>PDF, DOCX, JPG, PNG</small></div>
+<input type="file" id="pick" multiple hidden accept=".pdf,.docx,.jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff">
+<div id="files"></div>
+
+<h2>1. Данные КА: проверьте и отметьте галочкой</h2>
+<div id="fields"></div>
+
+<h2>2. Договор</h2>
+<div class="grid">
+  <label><span>Населений пункт (м.)</span><input type="text" id="city"></label>
+  <label><span>Номер договору</span><input type="text" id="contract_number"></label>
+  <label><span>Дата договору</span><input type="date" id="contract_date"></label>
+  <label><span>Дата акту (пусто: как у договора)</span><input type="date" id="act_date"></label>
+</div>
+
+<h2>3. Таблица акта</h2>
+<div class="scroll">
+<table>
+  <thead><tr><th>Конфігурація (тип, №, RAL, комірки)</th><th>Кількість</th><th>Стан</th><th>Місце розміщення</th><th>Плата за 1 шт., грн/міс</th><th></th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+</div>
+<button id="addrow">+ строка</button>
+<div id="total"></div>
+
+<button id="go">Сформировать договор</button>
+<div id="message"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const LABELS = {kp_name: "ПІБ ФОП", kp_code: "РНОКПП", kp_address: "Адреса", kp_iban: "IBAN",
+  kp_tax: "Податковий статус", kp_phone: "Телефон", kp_email: "Email",
+  kp_reg_date: "Дата держреєстрації", kp_reg_number: "Номер запису про держреєстрацію"};
+const MANUAL = ["city", "contract_number", "contract_date", "act_date"];
+const SETTINGS = ["company_director", "company_address", "company_code", "company_iban", "company_vat",
+  "company_email", "company_phone", "manager_name", "manager_phone", "nb_rep", "nb_proxy_number", "nb_proxy_date"];
+const HEADERS = {"X-Requested-With": "blankomat"};
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+// те же проверки, что на сервере: подсказка сразу при наборе
+function liveCheck(key, v) {
+  v = v.replace(/\s/g, "");
+  if (!v) return "";
+  if (key === "kp_iban") {
+    const s = (v.slice(4) + v.slice(0, 4)).toUpperCase().replace(/[A-Z]/g, c => c.charCodeAt(0) - 55);
+    return /^UA\d{27}$/i.test(v) && BigInt(s) % 97n === 1n ? "" : "IBAN с ошибкой: не сходится контрольная сумма";
+  }
+  if (key === "kp_code") {
+    const w = [-1, 5, 7, 9, 4, 6, 10, 5, 7];
+    const sum = w.reduce((a, k, i) => a + k * v[i], 0);
+    return /^\d{10}$/.test(v) && ((sum % 11) + 11) % 11 % 10 === +v[9] ? "" : "РНОКПП с ошибкой: не сходится контрольная цифра";
+  }
+  if (key === "kp_reg_date") return /^\d{2}\.\d{2}\.\d{4}$/.test(v) ? "" : "Дата пишется так: 02.04.2021";
+  if (key === "kp_reg_number") return /^\d{15,25}$/.test(v) ? "" : "Номер записи состоит только из цифр, их 15 и больше";
+  return "";
+}
+
+function drawFields(fields = {}) {
+  $("#fields").replaceChildren(...Object.entries(LABELS).map(([key, label]) => {
+    const f = fields[key] || {value: "", source: "", alternatives: [], warnings: []};
+    const done = el("input", {type: "checkbox", title: "Проверено"});
+    const input = el("input", {type: "text", id: key, value: f.value});
+    const source = el("small", {textContent: f.source ? "из файла: " + f.source : ""});
+    const bad = el("small", {className: "bad", textContent: liveCheck(key, f.value.trim())});
+    const warns = f.warnings.filter(w => !w.includes("контрольн")).map(w => el("small", {className: "warn", textContent: w}));
+    const row = el("div", {className: "field" + (f.value ? "" : " empty")}, done, el("div", {textContent: label}));
+    const changed = () => {
+      bad.textContent = liveCheck(key, input.value);
+      row.classList.toggle("empty", !input.value);
+      done.checked = false;
+    };
+    input.oninput = changed;
+    const alts = f.alternatives.map(a => el("button", {
+      className: "alt", type: "button", textContent: a.value, title: "из файла: " + a.source,
+      onclick: () => { input.value = a.value; source.textContent = "из файла: " + a.source; changed(); }}));
+    row.append(el("div", {}, input, source, ...warns, bad, ...alts));
+    return row;
+  }));
+}
+
+async function upload(list) {
+  if (!list.length) return;
+  const form = new FormData();
+  [...list].forEach(f => form.append("files", f));
+  $("#files").textContent = "Читаю документы…";
+  $("#message").textContent = "";
+  drawFields();  // данные прошлого КА не должны остаться в форме
+  try {
+    const r = await fetch("/api/extract", {method: "POST", headers: HEADERS, body: form});
+    if (!r.ok) throw new Error("ошибка " + r.status);
+    const data = await r.json();
+    $("#files").replaceChildren(...data.files.map(f => f.error
+      ? el("div", {className: "bad", textContent: `${f.name}: ${f.error}`})
+      : el("details", {}, el("summary", {textContent: `${f.name}: ${f.method === "ocr" ? "распознан (OCR)" : "прочитан текст"}`}),
+           el("pre", {textContent: f.text}))));
+    drawFields(data.fields);
+  } catch (e) {
+    $("#files").textContent = "Не получилось прочитать: " + e.message;
+  }
+}
+
+function addRow() {
+  const tr = el("tr");
+  for (const key of ["config", "qty", "state", "place", "price"]) {
+    const input = el("input", {type: "text", value: key === "qty" ? "1" : ""});
+    input.dataset.key = key;
+    input.oninput = showTotal;
+    tr.append(el("td", {}, input));
+  }
+  tr.append(el("td", {}, el("button", {type: "button", textContent: "×", title: "Удалить строку",
+    onclick: () => { tr.remove(); showTotal(); }})));
+  $("#rows").append(tr);
+}
+
+function rows() {
+  return [...$("#rows").rows].map(tr => Object.fromEntries(
+    [...tr.querySelectorAll("input")].map(i => [i.dataset.key, i.value.trim()])))
+    .filter(r => r.config || r.state || r.place || r.price);
+}
+
+function showTotal() {
+  const num = s => Number(s.replace(/\s/g, "").replace(",", "."));
+  const sum = rows().reduce((a, r) => a + (r.price ? num(r.qty || "1") * num(r.price) : 0), 0);
+  $("#total").textContent = Number.isFinite(sum) && sum
+    ? `Разом за місяць: ${sum.toLocaleString("uk-UA", {minimumFractionDigits: 2})} грн` : "";
+}
+
+async function generate() {
+  const values = {rows: rows()};
+  if (!values.rows.length && !confirm("Таблица акта пустая. Всё равно сформировать?")) return;
+  [...MANUAL, ...SETTINGS, ...Object.keys(LABELS)].forEach(k => values[k] = $("#" + k).value.trim());
+  const unchecked = [...document.querySelectorAll(".field")].filter(r => r.querySelector("input[type=text]").value && !r.querySelector("input[type=checkbox]").checked).length;
+  if (unchecked && !confirm(`Не отмечено проверенными полей: ${unchecked}. Всё равно сформировать?`)) return;
+  const r = await fetch("/api/generate", {method: "POST", headers: {...HEADERS, "Content-Type": "application/json"}, body: JSON.stringify(values)});
+  if (!r.ok) {
+    $("#message").textContent = (await r.json().catch(() => ({}))).error || "Ошибка " + r.status;
+    $("#message").className = "bad";
+    return;
+  }
+  const name = decodeURIComponent((r.headers.get("Content-Disposition") || "").split("''")[1] || "blankomat.docx");
+  const url = URL.createObjectURL(await r.blob());
+  el("a", {href: url, download: name}).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  $("#message").className = "";
+  $("#message").textContent = "Готово, файл в «Загрузках»: " + name;
+}
+
+const drop = $("#drop"), pick = $("#pick");
+drop.onclick = () => pick.click();
+pick.onchange = () => { upload(pick.files); pick.value = ""; };
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); upload(e.dataTransfer.files); };
+window.ondragover = window.ondrop = e => e.preventDefault();
+$("#addrow").onclick = addRow;
+$("#go").onclick = generate;
+
+const now = new Date();
+$("#contract_date").value = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+drawFields();
+addRow();
+
+// сохраняем только по изменению поля, чтобы пустая форма не затёрла файл
+async function saveSettings() {
+  const body = JSON.stringify(Object.fromEntries(SETTINGS.map(k => [k, $("#" + k).value])));
+  const r = await fetch("/api/settings", {method: "POST", headers: {...HEADERS, "Content-Type": "application/json"}, body});
+  $("#saved").textContent = r.ok ? "Сохранено" : "Не удалось сохранить";
+}
+fetch("/api/settings").then(r => r.json()).then(s => {
+  SETTINGS.forEach(k => { $("#" + k).value = s[k]; $("#" + k).onchange = saveSettings; });
+  $("#settings").open = !s.manager_name || !s.company_code;
+});
+fetch("/api/status").then(r => r.json()).then(s => {
+  if (!s.tesseract) $("#files").textContent = "Tesseract не найден: фото и скриншоты не будут распознаваться (см. README).";
+});
+</script>
+</body>
+</html>
