@@ -10,4 +10,4 @@ __pycache__/
 *.png
 # заполненные договоры и документы КА (кроме шаблона) тоже не коммитим
 *.docx
-!templates_docx/*.docx
+!templates_docx/demo.docx

@@ -26,7 +26,11 @@ Data flows `extract` → `parse` → user review in the browser → `fill`.
 - `blankomat/extract.py`: file → text. Text layers are read directly; images go through Tesseract
   (auto-rotate, shadow removal, deskew, then a Ukrainian pass plus an English pass for email/IBAN).
 - `blankomat/parse.py`: text → scored candidates per field, merged across documents.
-- `blankomat/fill.py`: renders the Word template with docxtpl.
+- `blankomat/fill.py`: renders the Word template with docxtpl. It uses
+  `templates_docx/fop_poshtomat.docx` (the real contract, local only, git-ignored) when present,
+  otherwise `templates_docx/demo.docx`.
+- `tools/make_demo_template.py`: regenerates the demo template. Fill tests run against every
+  template that exists, so keep the two templates' placeholders in step.
 - `blankomat/settings.py`: company requisites and manager data, stored in `settings.json`.
 - `app.py`: Flask server. `web/index.html`: the whole UI, no build.
 - `tools/prepare_template.py`: converts the original highlighted-blanks contract into the template.
@@ -36,10 +40,11 @@ The core package does not depend on Flask, so a hosted web version can reuse it.
 ## Rules
 
 - **Never commit personal or company data**: counterparty documents, generated contracts,
-  `settings.json`, requisites or people's names. Tests and docs use made-up values only. The
-  template holds `{{placeholders}}`; `test_template_has_no_private_data` guards this.
+  `settings.json`, requisites, people's names, or the real contract template and its text.
+  This repository is public. Tests and docs use made-up values only;
+  `test_templates_have_no_private_data` guards the templates.
 - A new settings key goes into `settings.KEYS`, `SETTINGS` in `web/index.html`,
-  `settings.json.example` and the template.
+  `settings.json.example` and both templates.
 - A wrong value is worse than an empty one. If a field is not reliably found, leave it blank and
   let the UI say so. IBAN and tax number (RNOKPP) have checksums, names and addresses do not.
 - The state registration date and number must come from the *first* registration record, never

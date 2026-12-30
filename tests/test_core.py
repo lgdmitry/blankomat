@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path
 
 from blankomat.extract import extract
-from blankomat.fill import TEMPLATE, FillError, fill
+from blankomat.fill import DEMO, LOCAL, FillError, fill
 from blankomat.parse import merge, parse
 from blankomat.settings import KEYS
 from blankomat.validate import iban_ok, rnokpp_ok
@@ -15,6 +15,10 @@ from blankomat.words import amount_words
 
 # Настоящие документы в проект не копируем: тест читает их из этой папки, если она есть.
 SAMPLES = Path(os.environ.get("BLANKOMAT_SAMPLES", Path.home() / "Documents" / "scans"))
+
+
+# демо-шаблон есть всегда, настоящий только на рабочей машине
+TEMPLATES = [path for path in (DEMO, LOCAL) if path.exists()]
 
 
 def document_text(data):
@@ -57,36 +61,43 @@ class Core(unittest.TestCase):
         self.assertEqual(found["kp_reg_number"][0][0], "20000000000000001")
 
     def test_fill(self):
-        data = fill({
+        values = {
             "kp_name": "Тест Петро Іванович <&>", "contract_number": "7/26", "city": "Харків",
             "contract_date": "2026-12-30",
             "rows": [{"config": "A", "qty": "2", "price": "600"}, {"config": "B", "price": "0,50"}],
-        })
-        text = document_text(data)
-        self.assertNotIn("{{", text)
-        self.assertNotIn("{%", text)
-        for expected in ("Тест Петро Іванович <&>", "№7/26", "«30» грудня 2026 року",
-                         "1 200,50 грн (одна тисяча двісті гривень 50 копійок)", "Тест П.І."):
-            self.assertIn(expected, text)
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
-            self.assertNotIn('w:val="yellow"', z.read("word/document.xml").decode())
+        }
+        for template in TEMPLATES:
+            with self.subTest(template=template.name):
+                data = fill(values, template)
+                text = document_text(data)
+                self.assertNotIn("{{", text)
+                self.assertNotIn("{%", text)
+                for expected in ("Тест Петро Іванович <&>", "№7/26", "«30» грудня 2026 року",
+                                 "1 200,50 грн (одна тисяча двісті гривень 50 копійок)", "Тест П.І."):
+                    self.assertIn(expected, text)
+                with zipfile.ZipFile(io.BytesIO(data)) as z:
+                    self.assertNotIn('w:val="yellow"', z.read("word/document.xml").decode())
 
     def test_company_fields(self):
-        text = document_text(fill({"company_director": "Директора Д.Д.", "manager_name": "Менеджер М.М.",
-                                   "company_code": "00000000"}))
-        self.assertIn("в особі директора Директора Д.Д.,", text)
-        self.assertIn("Менеджер М.М.", text)
-        self.assertEqual(text.count("ЄДРПОУ: 00000000"), 2)
+        values = {"company_director": "Директора Д.Д.", "manager_name": "Менеджер М.М.",
+                  "company_code": "00000000"}
+        for template in TEMPLATES:
+            with self.subTest(template=template.name):
+                text = document_text(fill(values, template))
+                self.assertIn("в особі директора Директора Д.Д.,", text)
+                self.assertIn("Менеджер М.М.", text)
+                self.assertEqual(text.count("ЄДРПОУ: 00000000"), 2)
 
-    def test_template_has_no_private_data(self):
-        with zipfile.ZipFile(TEMPLATE) as z:
-            parts = [z.read(n).decode("utf-8") for n in z.namelist() if n.endswith((".xml", ".rels"))]
-        xml = "".join(parts)
-        plain = re.sub(r"<[^>]+>", "", xml)
-        for pattern in (r"UA\d{27}", r"mailto:", r"[\w.]+@[\w-]+\.ua", r"ЄДРПОУ:\s*\d",
-                        r"\b0\d{2}[ -]?\d{3}[ -]?\d{2}[ -]?\d{2}\b"):
-            self.assertIsNone(re.search(pattern, plain) or re.search("mailto:", xml), pattern)
-        self.assertNotRegex(xml, r"<(dc:creator|cp:lastModifiedBy)>[^<]")
+    def test_templates_have_no_private_data(self):
+        for template in TEMPLATES:
+            with self.subTest(template=template.name), zipfile.ZipFile(template) as z:
+                xml = "".join(z.read(n).decode("utf-8") for n in z.namelist() if n.endswith((".xml", ".rels")))
+                plain = re.sub(r"<[^>]+>", "", xml)
+                self.assertNotIn("mailto:", xml)
+                for pattern in (r"UA\d{27}", r"[\w.]+@[\w-]+\.ua", r"ЄДРПОУ:\s*\d",
+                                r"\b0\d{2}[ -]?\d{3}[ -]?\d{2}[ -]?\d{2}\b"):
+                    self.assertNotRegex(plain, pattern)
+                self.assertNotRegex(xml, r"<(dc:creator|cp:lastModifiedBy)>[^<]")
 
     def test_settings_example(self):
         example = Path(__file__).resolve().parent.parent / "settings.json.example"

@@ -11,7 +11,9 @@ from .parse import short_name
 from .settings import KEYS as SETTING_KEYS
 from .words import amount_full
 
-TEMPLATE = Path(__file__).resolve().parent.parent / "templates_docx" / "fop_poshtomat.docx"
+TEMPLATES = Path(__file__).resolve().parent.parent / "templates_docx"
+DEMO = TEMPLATES / "demo.docx"
+LOCAL = TEMPLATES / "fop_poshtomat.docx"  # настоящий договор, в репозиторий не входит
 MONTHS = ["січня", "лютого", "березня", "квітня", "травня", "червня", "липня",
           "серпня", "вересня", "жовтня", "листопада", "грудня"]
 
@@ -68,7 +70,7 @@ def table_rows(rows):
     return out, total if priced else None
 
 
-def fill(values):
+def fill(values, template=None):
     """values: поля формы. -> байты готового .docx"""
     context = {key: str(values.get(key, "")).strip() for key in BLANKS}
     context["kp_short"] = short_name(context["kp_name"]) if context["kp_name"] else ""
@@ -80,7 +82,7 @@ def fill(values):
     context["rows"], total = table_rows(values.get("rows") or [])
     context["total"] = amount_full(total) if total is not None else "_____ (___________________________________)"
 
-    template = DocxTemplate(TEMPLATE)
+    template = DocxTemplate(template or (LOCAL if LOCAL.exists() else DEMO))
     template.render(context, autoescape=True)
     out = io.BytesIO()
     template.save(out)
