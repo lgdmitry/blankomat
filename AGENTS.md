@@ -26,14 +26,21 @@ Data flows `extract` → `parse` → user review in the browser → `fill`.
 - `blankomat/extract.py`: file → text. Text layers are read directly; images go through Tesseract
   (auto-rotate, shadow removal, deskew, then a Ukrainian pass plus an English pass for email/IBAN).
 - `blankomat/parse.py`: text → scored candidates per field, merged across documents.
-- `blankomat/fill.py`: renders the Word template with docxtpl. It uses
-  `templates_docx/fop_poshtomat.docx` (the real contract, local only, git-ignored) when present,
-  otherwise `templates_docx/demo.docx`.
+- `blankomat/fill.py`: renders the Word templates with docxtpl. Real templates are local only
+  (git-ignored) in `templates_docx/`: `contract_<type>_<director|rep>.docx`, `act_return.docx`,
+  `du_stop.docx`, `du_price.docx`. The FOP contract falls back to `fop_poshtomat.docx`, then
+  `demo.docx`. Appendices get the counterparty preamble and requisites from `fill.party_2`.
 - `tools/make_demo_template.py`: regenerates the demo template. Fill tests run against every
   template that exists, so keep the two templates' placeholders in step.
+- `blankomat/fields.py`: counterparty types (FOP, TOV, individual), their fields, and which of them
+  are extracted automatically. Add a field to `auto` only once it is verified on real samples.
+- `blankomat/custom.py`: user templates (yellow blanks + JSON mapping) in `templates_user/`,
+  git-ignored. It deliberately does not use Jinja, so text from an uploaded file is never executed.
 - `blankomat/settings.py`: company requisites and manager data, stored in `settings.json`.
 - `app.py`: Flask server. `web/index.html`: the whole UI, no build.
-- `tools/prepare_template.py`: converts the original highlighted-blanks contract into the template.
+- `tools/prepare_templates.py`: converts the working templates (underscore blanks) into the files
+  above; run it again after the originals change. `tools/prepare_template.py` did the same for the
+  first highlighted-blanks contract.
 
 The core package does not depend on Flask, so a hosted web version can reuse it.
 
@@ -49,7 +56,8 @@ The core package does not depend on Flask, so a hosted web version can reuse it.
   let the UI say so. IBAN and tax number (RNOKPP) have checksums, names and addresses do not.
 - The state registration date and number must come from the *first* registration record, never
   from a record of later changes.
-- Uploaded documents are processed in memory and never stored or sent anywhere. The server binds
+- Counterparty documents are processed in memory and never stored or sent anywhere (templates the
+  user adds are stored locally). The server binds
   to 127.0.0.1 and rejects foreign `Host` headers and POSTs without `X-Requested-With`.
 - Windows compatibility: pass `encoding="utf-8"` explicitly, keep `*.bat` files ASCII with CRLF,
   and keep the relative `--tessdata-dir` with images sent over stdin (non-ASCII user paths).

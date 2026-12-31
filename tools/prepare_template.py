@@ -123,6 +123,13 @@ def depersonalize(doc):
     if missing:
         sys.exit(f"Шаблон изменился: не найдено {', '.join(missing)}")
 
+    strip_links(doc)
+    return found
+
+
+def strip_links(doc):
+    """Убирает из документа ссылки и имена авторов."""
+    body = doc.element.body
     # ссылки mailto: хранят адрес отдельно от видимого текста
     for link in list(body.iter(qn("w:hyperlink"))):
         rel = link.get(qn("r:id"))
@@ -135,7 +142,6 @@ def depersonalize(doc):
     # имена авторов в свойствах файла
     for name in ("author", "last_modified_by", "title", "subject", "keywords", "comments"):
         setattr(doc.core_properties, name, "")
-    return found
 
 
 def set_cell_text(tc, text):
@@ -151,6 +157,27 @@ def set_cell_text(tc, text):
         t.text = text
         r.append(t)
         p.append(r)
+    # в пустой ячейке оформление записано только у абзаца, переносим его на текст
+    for r in tc.iter(qn("w:r")):
+        mark = r.getparent().find(f"{qn('w:pPr')}/{qn('w:rPr')}")
+        own = r.find(qn("w:rPr"))
+        if mark is not None and r.findtext(qn("w:t")) and (own is None or own.find(qn("w:rFonts")) is None):
+            if own is not None:
+                r.remove(own)
+            r.insert(0, copy.deepcopy(mark))
+
+
+def loop_row(table, row, texts):
+    """Таблица акта: одна строка-образец внутри цикла по строкам."""
+    for extra in table.findall(qn("w:tr"))[table.findall(qn("w:tr")).index(row) + 1:]:
+        table.remove(extra)
+    for tc, text in zip(row.findall(qn("w:tc")), texts):
+        set_cell_text(tc, text)
+    for tag, place in (("{%tr for r in rows %}", row.addprevious), ("{%tr endfor %}", row.addnext)):
+        marker = copy.deepcopy(row)
+        for i, tc in enumerate(marker.findall(qn("w:tc"))):
+            set_cell_text(tc, tag if i == 0 else "")
+        place(marker)
 
 
 def main(src, dst):
@@ -172,16 +199,8 @@ def main(src, dst):
             unmark(runs[pos])
             pos += 1
 
-    # Таблица акта: одна строка-образец внутри цикла по строкам.
     row = next(paragraphs[110].iterancestors(qn("w:tr")))
-    table = row.getparent()
-    for extra in table.findall(qn("w:tr"))[2:]:
-        table.remove(extra)
-    for tag, place in (("{%tr for r in rows %}", row.addprevious), ("{%tr endfor %}", row.addnext)):
-        marker = copy.deepcopy(row)
-        for i, tc in enumerate(marker.findall(qn("w:tc"))):
-            set_cell_text(tc, tag if i == 0 else "")
-        place(marker)
+    loop_row(row.getparent(), row, [text_of(tc) for tc in row.findall(qn("w:tc"))])
 
     # Дата в шапке: вместо цепочки табуляций одна, прижимающая дату к правому полю.
     header = Paragraph(paragraphs[1], doc._body)

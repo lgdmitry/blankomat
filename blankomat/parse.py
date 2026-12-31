@@ -1,23 +1,12 @@
-"""Текст документов -> поля договора (ФОП).
+"""Текст документов -> поля договора.
 
 Каждый найденный вариант получает оценку: 3 найден по явной подписи,
 2 по косвенному признаку, 1 угадан. Из всех документов берётся лучший.
 """
 import re
 
+from .fields import TYPES
 from .validate import iban_ok, rnokpp_ok
-
-FIELDS = {
-    "kp_name": "ПІБ ФОП",
-    "kp_code": "РНОКПП",
-    "kp_address": "Адреса",
-    "kp_iban": "IBAN",
-    "kp_tax": "Податковий статус",
-    "kp_phone": "Телефон",
-    "kp_email": "Email",
-    "kp_reg_date": "Дата держреєстрації",
-    "kp_reg_number": "Номер запису про держреєстрацію",
-}
 
 WORD = r"[А-ЯІЇЄҐ][А-ЯІЇЄҐа-яіїєґ'’ʼ\-]+"
 NAME = rf"({WORD}[ \t]+{WORD}[ \t]+{WORD})"
@@ -101,7 +90,7 @@ def find_registration(text):
 
 def parse(text):
     """-> {поле: [(значение, оценка), ...]} для одного документа."""
-    found = {key: [] for key in FIELDS}
+    found = {key: [] for key in TYPES["fop"]["fields"]}
     text = drop_old_values(text.replace("\u00a0", " "))
 
     for pattern, score in NAME_PATTERNS:
@@ -145,17 +134,19 @@ def parse(text):
     return found
 
 
-def merge(documents):
+def merge(documents, kind="fop"):
     """documents: [(имя файла, 'text'|'ocr', текст)] -> {поле: описание для формы}."""
-    pool = {key: [] for key in FIELDS}
+    fields, auto = TYPES[kind]["fields"], TYPES[kind]["auto"]
+    pool = {key: [] for key in fields}
     for filename, method, text in documents:
         for key, values in parse(text).items():
             # при равной оценке текстовый слой надёжнее распознавания
-            pool[key] += [(score, method == "text", value, filename) for value, score in values]
+            if key in auto:
+                pool[key] += [(score, method == "text", value, filename) for value, score in values]
 
     photos = {filename for filename, method, _ in documents if method == "ocr"}
     result = {}
-    for key, label in FIELDS.items():
+    for key, label in fields.items():
         options, seen = [], set()
         for score, _, value, filename in sorted(pool[key], key=lambda c: (c[0], c[1]), reverse=True):
             norm = re.sub(r"[\W_]", "", value).lower()
@@ -170,7 +161,9 @@ def merge(documents):
             options = [o for o in options
                        if o is best or o["source"] not in photos or fold(o) != fold(best)]
         warnings = []
-        if not best:
+        if key not in auto:
+            warnings.append("Для этого типа пока не распознаётся, впишите вручную")
+        elif not best:
             warnings.append("Не найдено в документах, впишите вручную или запросите у КА")
         else:
             # догадки со слабой оценкой не считаем расхождением
@@ -196,6 +189,8 @@ def check(values):
         warnings["kp_iban"] = "IBAN не проходит проверку контрольной суммы: есть ошибка в цифрах"
     if values.get("kp_code") and not rnokpp_ok(values["kp_code"]):
         warnings["kp_code"] = "РНОКПП не проходит проверку контрольной цифры"
+    if values.get("kp_edrpou") and not re.fullmatch(r"\d{8}", values["kp_edrpou"]):
+        warnings["kp_edrpou"] = "ЄДРПОУ состоит из 8 цифр"
     if values.get("kp_reg_date") and not re.fullmatch(r"\d{2}\.\d{2}\.\d{4}", values["kp_reg_date"]):
         warnings["kp_reg_date"] = "Дата пишется так: 02.04.2021"
     if values.get("kp_reg_number") and not re.fullmatch(r"\d{15,25}", re.sub(r"\s", "", values["kp_reg_number"])):

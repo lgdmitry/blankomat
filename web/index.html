@@ -17,6 +17,9 @@
   input:not([type=checkbox]):not([type=file]) { width: 100%; border: 1px solid var(--line); border-radius: 6px; }
   .field.empty input[type=text] { border-color: var(--warn); }
   small { display: block; opacity: .75; }
+  select { width: 100%; }
+  .blank { display: grid; grid-template-columns: 1fr 260px; gap: 8px; margin: 10px 0; }
+  .blank mark { background: #ff0; color: #000; }
   .warn { color: var(--warn); opacity: 1; } .bad { color: var(--bad); opacity: 1; }
   .alt { font-size: 13px; margin: 4px 4px 0 0; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
@@ -29,14 +32,32 @@
 </style>
 </head>
 <body>
-<h1>Договір розміщення поштоматів (ФОП)</h1>
+<h1>Blankomat: заполнение договора</h1>
+
+<div class="grid">
+  <label><span>Контрагент</span><select id="type"></select></label>
+  <label><span>Документ</span><select id="template"></select></label>
+  <label id="signerbox"><span>С нашей стороны подписывает</span><select id="signer"></select></label>
+</div>
+<p><button id="deltemplate" type="button" hidden>Удалить этот шаблон</button></p>
+
+<details id="add">
+  <summary>Добавить свой шаблон</summary>
+  <small>Выделите в Word жёлтым всё, что меняется, и загрузите файл. Тип контрагента берётся из списка выше.
+    Строки таблиц, число которых меняется, пока не поддерживаются.</small>
+  <p><input type="file" id="tfile" accept=".docx"></p>
+  <label><span>Название шаблона</span><input type="text" id="tname"></label>
+  <div id="blanks"></div>
+  <button id="tsave" type="button" hidden>Сохранить шаблон</button>
+  <div id="tmessage" class="bad"></div>
+</details>
 
 <details id="settings">
   <summary>Наши реквизиты и менеджер (заполняются один раз, хранятся на этом компьютере)</summary>
   <div class="grid">
     <label><span>Відповідальний менеджер</span><input type="text" id="manager_name"></label>
     <label><span>Телефон менеджера</span><input type="text" id="manager_phone"></label>
-    <label><span>Представник в акті (кого: родовий відмінок)</span><input type="text" id="nb_rep"></label>
+    <label><span>Представник (кого: родовий відмінок)</span><input type="text" id="nb_rep"></label>
     <label><span>Довіреність №</span><input type="text" id="nb_proxy_number"></label>
     <label><span>Довіреність від</span><input type="date" id="nb_proxy_date"></label>
     <label><span>Директор (кого: родовий відмінок)</span><input type="text" id="company_director"></label>
@@ -57,33 +78,52 @@
 <h2>1. Данные КА: проверьте и отметьте галочкой</h2>
 <div id="fields"></div>
 
-<h2>2. Договор</h2>
-<div class="grid">
+<h2>2. Документ</h2>
+<div class="grid" id="contract">
   <label><span>Населений пункт (м.)</span><input type="text" id="city"></label>
   <label><span>Номер договору</span><input type="text" id="contract_number"></label>
   <label><span>Дата договору</span><input type="date" id="contract_date"></label>
-  <label><span>Дата акту (пусто: как у договора)</span><input type="date" id="act_date"></label>
+  <label data-docs="contract"><span>Дата акту (пусто: как у договора)</span><input type="date" id="act_date"></label>
+  <label data-docs="act_return du_stop du_price"><span>Дата договору</span><input type="date" id="base_date"></label>
+  <label data-docs="act_return du_stop du_price"><span id="docnumberlabel"></span><input type="text" id="doc_number"></label>
+  <label data-docs="act_return du_stop du_price"><span id="docdatelabel"></span><input type="date" id="doc_date"></label>
+  <label data-docs="du_stop"><span>Договір припиняється з</span><input type="date" id="end_date"></label>
+  <label data-docs="du_price"><span>Спосіб підписання</span><select id="signing">
+    <option value="electronic">електронно (ЕДО)</option><option value="paper">на папері</option></select></label>
 </div>
+<div class="grid" id="manual"></div>
 
-<h2>3. Таблица акта</h2>
+<div id="act">
+<h2 id="tabletitle"></h2>
 <div class="scroll">
 <table>
-  <thead><tr><th>Конфігурація (тип, №, RAL, комірки)</th><th>Кількість</th><th>Стан</th><th>Місце розміщення</th><th>Плата за 1 шт., грн/міс</th><th></th></tr></thead>
+  <thead><tr id="head"></tr></thead>
   <tbody id="rows"></tbody>
 </table>
 </div>
 <button id="addrow">+ строка</button>
 <div id="total"></div>
+</div>
 
-<button id="go">Сформировать договор</button>
+<button id="go">Сформировать документ</button>
 <div id="message"></div>
 
 <script>
 const $ = s => document.querySelector(s);
-const LABELS = {kp_name: "ПІБ ФОП", kp_code: "РНОКПП", kp_address: "Адреса", kp_iban: "IBAN",
-  kp_tax: "Податковий статус", kp_phone: "Телефон", kp_email: "Email",
-  kp_reg_date: "Дата держреєстрації", kp_reg_number: "Номер запису про держреєстрацію"};
-const MANUAL = ["city", "contract_number", "contract_date", "act_date"];
+let TYPES = {}, templates = [], documents = [], blanks = [];
+const MANUAL = ["city", "contract_number", "contract_date", "act_date", "doc_number", "end_date", "signing", "signer"];
+const labels = () => TYPES[$("#type").value].fields;
+const current = () => templates.find(t => t.id === $("#template").value);
+const builtin = () => $("#template").value.startsWith("builtin:");
+const documentKind = () => builtin() ? $("#template").value.slice(8) : "";
+const TABLES = {
+  contract: {title: "3. Таблица акта", columns: [["config", "Конфігурація (тип, №, RAL, комірки)"], ["qty", "Кількість"],
+    ["state", "Стан"], ["place", "Місце розміщення"], ["price", "Плата за 1 шт., грн/міс"]]},
+  act_return: {title: "3. Возвращаемые поштоматы", columns: [["config", "Конфігурація (тип, №, RAL, комірки)"], ["qty", "Кількість"],
+    ["state", "Стан"], ["place", "Місце розміщення"]]},
+  du_price: {title: "3. Новая плата", columns: [["place", "Приміщення, площа"], ["config", "Найменування обладнання"],
+    ["state", "Розташування у приміщенні"], ["price", "Щомісячна плата з ПДВ, грн"]]},
+};
 const SETTINGS = ["company_director", "company_address", "company_code", "company_iban", "company_vat",
   "company_email", "company_phone", "manager_name", "manager_phone", "nb_rep", "nb_proxy_number", "nb_proxy_date"];
 const HEADERS = {"X-Requested-With": "blankomat"};
@@ -107,13 +147,14 @@ function liveCheck(key, v) {
     const sum = w.reduce((a, k, i) => a + k * v[i], 0);
     return /^\d{10}$/.test(v) && ((sum % 11) + 11) % 11 % 10 === +v[9] ? "" : "РНОКПП с ошибкой: не сходится контрольная цифра";
   }
+  if (key === "kp_edrpou") return /^\d{8}$/.test(v) ? "" : "ЄДРПОУ состоит из 8 цифр";
   if (key === "kp_reg_date") return /^\d{2}\.\d{2}\.\d{4}$/.test(v) ? "" : "Дата пишется так: 02.04.2021";
   if (key === "kp_reg_number") return /^\d{15,25}$/.test(v) ? "" : "Номер записи состоит только из цифр, их 15 и больше";
   return "";
 }
 
 function drawFields(fields = {}) {
-  $("#fields").replaceChildren(...Object.entries(LABELS).map(([key, label]) => {
+  $("#fields").replaceChildren(...Object.entries(labels()).map(([key, label]) => {
     const f = fields[key] || {value: "", source: "", alternatives: [], warnings: []};
     const done = el("input", {type: "checkbox", title: "Проверено"});
     const input = el("input", {type: "text", id: key, value: f.value});
@@ -137,8 +178,11 @@ function drawFields(fields = {}) {
 
 async function upload(list) {
   if (!list.length) return;
+  documents = [...list];
+  const kind = $("#type").value;
   const form = new FormData();
-  [...list].forEach(f => form.append("files", f));
+  documents.forEach(f => form.append("files", f));
+  form.append("type", kind);
   $("#files").textContent = "Читаю документы…";
   $("#message").textContent = "";
   drawFields();  // данные прошлого КА не должны остаться в форме
@@ -146,6 +190,7 @@ async function upload(list) {
     const r = await fetch("/api/extract", {method: "POST", headers: HEADERS, body: form});
     if (!r.ok) throw new Error("ошибка " + r.status);
     const data = await r.json();
+    if (kind !== $("#type").value) return;  // тип уже сменили, этот ответ устарел
     $("#files").replaceChildren(...data.files.map(f => f.error
       ? el("div", {className: "bad", textContent: `${f.name}: ${f.error}`})
       : el("details", {}, el("summary", {textContent: `${f.name}: ${f.method === "ocr" ? "распознан (OCR)" : "прочитан текст"}`}),
@@ -156,10 +201,10 @@ async function upload(list) {
   }
 }
 
-function addRow() {
-  const tr = el("tr");
-  for (const key of ["config", "qty", "state", "place", "price"]) {
-    const input = el("input", {type: "text", value: key === "qty" ? "1" : ""});
+function addRow(values = {}) {
+  const tr = el("tr"), columns = (TABLES[documentKind()] || TABLES.contract).columns;
+  for (const [key] of columns) {
+    const input = el("input", {type: "text", value: values[key] ?? (key === "qty" ? "1" : "")});
     input.dataset.key = key;
     input.oninput = showTotal;
     tr.append(el("td", {}, input));
@@ -167,6 +212,22 @@ function addRow() {
   tr.append(el("td", {}, el("button", {type: "button", textContent: "×", title: "Удалить строку",
     onclick: () => { tr.remove(); showTotal(); }})));
   $("#rows").append(tr);
+}
+
+// у каждого документа своя таблица, введённое в ней не теряется при переключении
+const savedRows = {};
+let tableKind = "";
+function drawTable(kind) {
+  const table = TABLES[kind];
+  if (!table || kind === tableKind) return;
+  if (tableKind) savedRows[tableKind] = rows();
+  tableKind = kind;
+  const kept = savedRows[kind] || [];
+  $("#tabletitle").textContent = table.title;
+  $("#head").replaceChildren(...table.columns.map(([, title]) => el("th", {textContent: title})), el("th"));
+  $("#rows").replaceChildren();
+  (kept.length ? kept : [{}]).forEach(addRow);
+  showTotal();
 }
 
 function rows() {
@@ -183,9 +244,21 @@ function showTotal() {
 }
 
 async function generate() {
-  const values = {rows: rows()};
-  if (!values.rows.length && !confirm("Таблица акта пустая. Всё равно сформировать?")) return;
-  [...MANUAL, ...SETTINGS, ...Object.keys(LABELS)].forEach(k => values[k] = $("#" + k).value.trim());
+  if (!builtin() && !current()) {
+    $("#message").textContent = "Сначала добавьте шаблон для этого типа контрагента";
+    $("#message").className = "bad";
+    return;
+  }
+  const kind = documentKind();
+  const values = {template: builtin() ? "" : $("#template").value, document: kind || "contract",
+    type: $("#type").value, rows: TABLES[kind] ? rows() : [],
+    manual: Object.fromEntries([...document.querySelectorAll("#manual input")].map(i => [i.dataset.label, i.value.trim()]))};
+  if (TABLES[kind] && !values.rows.length && !confirm("Таблица пустая. Всё равно сформировать?")) return;
+  [...MANUAL, ...SETTINGS, ...Object.keys(labels())].forEach(k => values[k] = $("#" + k).value.trim());
+  if (kind && kind !== "contract") {  // у приложения дата договора и своя дата вводятся отдельно
+    values.contract_date = $("#base_date").value;
+    values.act_date = $("#doc_date").value;
+  }
   const unchecked = [...document.querySelectorAll(".field")].filter(r => r.querySelector("input[type=text]").value && !r.querySelector("input[type=checkbox]").checked).length;
   if (unchecked && !confirm(`Не отмечено проверенными полей: ${unchecked}. Всё равно сформировать?`)) return;
   const r = await fetch("/api/generate", {method: "POST", headers: {...HEADERS, "Content-Type": "application/json"}, body: JSON.stringify(values)});
@@ -212,10 +285,140 @@ window.ondragover = window.ondrop = e => e.preventDefault();
 $("#addrow").onclick = addRow;
 $("#go").onclick = generate;
 
+// что показывать зависит от выбранного документа
+function showTemplate() {
+  const t = current(), own = !builtin(), kind = documentKind();
+  $("#settings").hidden = own;
+  $("#act").hidden = !TABLES[kind];
+  $("#deltemplate").hidden = !t;
+  drawTable(kind);
+
+  const signers = TYPES[$("#type").value].documents[kind]?.signers || {};
+  const signer = $("#signer").value;
+  $("#signer").replaceChildren(...Object.entries(signers).map(([key, label]) => new Option(label, key)));
+  if (signers[signer]) $("#signer").value = signer;
+  $("#signerbox").hidden = !Object.keys(signers).length;
+
+  document.querySelectorAll("#contract [data-docs]").forEach(l => l.hidden = !l.dataset.docs.split(" ").includes(kind));
+  const used = new Set(t ? t.mapping.map(r => r.key) : []);
+  const appendix = kind && kind !== "contract";
+  $("#city").parentElement.hidden = own && !used.has("city");
+  $("#contract_number").parentElement.hidden = own && !used.has("contract_number");
+  $("#contract_date").parentElement.hidden = appendix || (own && !used.has("contract_date"));
+  $("#docnumberlabel").textContent = kind === "act_return" ? "Номер акту" : "Номер дод. угоди";
+  $("#docdatelabel").textContent = kind === "act_return" ? "Дата акту" : "Дата дод. угоди";
+
+  const names = new Set((t ? t.mapping : []).filter(r => r.kind === "manual").map(r => r.label));
+  $("#manual").replaceChildren(...[...names].map(name => {
+    const input = el("input", {type: "text"});
+    input.dataset.label = name;
+    return el("label", {}, el("span", {textContent: name}), input);
+  }));
+}
+
+function showTemplates(selected) {
+  const kind = $("#type").value, before = $("#template").value;
+  const options = [
+    ...Object.entries(TYPES[kind].documents).map(([key, d]) => new Option(d.label, "builtin:" + key)),
+    ...templates.filter(t => t.type === kind).map(t => new Option(t.name, t.id))];
+  if (!options.length) options.push(new Option("нет шаблонов, добавьте свой", ""));
+  $("#template").replaceChildren(...options);
+  const wanted = selected || before;
+  if (options.some(o => o.value === wanted)) $("#template").value = wanted;
+  showTemplate();
+}
+
+async function loadTemplates(selected) {
+  templates = await (await fetch("/api/templates")).json();
+  showTemplates(selected);
+}
+
+function clearBlanks() {
+  blanks = [];
+  $("#blanks").replaceChildren();
+  $("#tsave").hidden = true;
+  $("#tmessage").textContent = "";
+}
+
+function blankRow(blank) {
+  const fields = TYPES[$("#type").value].template_fields;
+  const select = el("select", {}, new Option("выберите…", ""),
+    ...Object.entries(fields).map(([key, label]) => new Option(label, "field:" + key)),
+    new Option("Вводить вручную при заполнении", "manual"),
+    new Option("Всегда один и тот же текст", "text"),
+    new Option("Не трогать", "keep"));
+  const extra = el("input", {type: "text", hidden: true});
+  select.onchange = () => {
+    extra.hidden = !["manual", "text"].includes(select.value);
+    extra.placeholder = select.value === "manual" ? "Название поля" : "Текст";
+  };
+  blank.rule = () => {
+    const [kind, key] = select.value.split(":");
+    return {kind, key, label: extra.value, text: extra.value};
+  };
+  return el("div", {className: "blank"},
+    el("div", {}, blank.before, el("mark", {textContent: blank.text}), blank.after),
+    el("div", {}, select, extra));
+}
+
+async function inspectTemplate() {
+  const file = $("#tfile").files[0];
+  clearBlanks();
+  if (!file) return;
+  const form = new FormData();
+  form.append("file", file);
+  const r = await fetch("/api/templates/inspect", {method: "POST", headers: HEADERS, body: form});
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { $("#tmessage").textContent = data.error || "Ошибка " + r.status; return; }
+  blanks = data;
+  $("#blanks").replaceChildren(...blanks.map(blankRow));
+  $("#tsave").hidden = false;
+  if (!$("#tname").value) $("#tname").value = file.name.replace(/\.docx$/i, "");
+}
+
+async function saveTemplate() {
+  const form = new FormData();
+  form.append("file", $("#tfile").files[0]);
+  form.append("name", $("#tname").value);
+  form.append("type", $("#type").value);
+  form.append("mapping", JSON.stringify(blanks.map(b => b.rule())));
+  const r = await fetch("/api/templates", {method: "POST", headers: HEADERS, body: form});
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { $("#tmessage").textContent = data.error || "Ошибка " + r.status; return; }
+  clearBlanks();
+  $("#tfile").value = $("#tname").value = "";
+  $("#add").open = false;
+  await loadTemplates(data.id);
+}
+
+async function deleteTemplate() {
+  const t = current();
+  if (!t || !confirm(`Удалить шаблон «${t.name}»?`)) return;
+  await fetch("/api/templates/" + t.id, {method: "DELETE", headers: HEADERS});
+  await loadTemplates();
+}
+
+$("#template").onchange = showTemplate;
+$("#tfile").onchange = inspectTemplate;
+$("#tsave").onclick = saveTemplate;
+$("#deltemplate").onclick = deleteTemplate;
+$("#type").onchange = () => {
+  clearBlanks();
+  $("#tfile").value = $("#tname").value = "";
+  showTemplates();
+  drawFields();
+  upload(documents);  // те же документы, поля нового типа
+};
+
 const now = new Date();
-$("#contract_date").value = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-drawFields();
-addRow();
+const today = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+$("#contract_date").value = $("#doc_date").value = today;
+fetch("/api/types").then(r => r.json()).then(data => {
+  TYPES = data.types;
+  $("#type").replaceChildren(...Object.entries(TYPES).map(([key, t]) => new Option(t.label, key)));
+  drawFields();
+  loadTemplates();
+});
 
 // сохраняем только по изменению поля, чтобы пустая форма не затёрла файл
 async function saveSettings() {

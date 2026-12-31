@@ -7,6 +7,7 @@ from pathlib import Path
 
 from docxtpl import DocxTemplate
 
+from .fields import TYPES
 from .parse import short_name
 from .settings import KEYS as SETTING_KEYS
 from .words import amount_full
@@ -17,6 +18,15 @@ LOCAL = TEMPLATES / "fop_poshtomat.docx"  # настоящий договор, �
 MONTHS = ["січня", "лютого", "березня", "квітня", "травня", "червня", "липня",
           "серпня", "вересня", "жовтня", "листопада", "грудня"]
 
+# виды документов и что писать в имени готового файла
+DOCUMENTS = {
+    "contract": ("Договір поштоматів", "Договір"),
+    "act_return": ("Акт повернення поштоматів", "Акт повернення"),
+    "du_stop": ("ДУ: припинення договору", "ДУ припинення"),
+    "du_price": ("ДУ: зміна плати", "ДУ зміна плати"),
+}
+SIGNERS = {"director": "директор", "rep": "представник за довіреністю"}
+
 # что подставить, если поле пустое: прочерк, чтобы дописать от руки
 BLANKS = {
     "contract_number": "_______", "city": "________", "kp_name": "________________________",
@@ -24,7 +34,9 @@ BLANKS = {
     "kp_address": "______________________", "kp_iban": "_____________________________",
     "kp_tax": "______________________", "kp_phone": "_________________", "kp_email": "_________________",
     "kp_short": "____________", "nb_rep": "______________", "nb_proxy_number": "___",
-    "nb_proxy_date": "___",
+    "nb_proxy_date": "___", "doc_number": "___", "kp_edrpou": "______________",
+    "kp_short_name": "ТОВ «____________________»", "kp_signer_genitive": "директора ____________________",
+    "kp_signer_basis": "Статуту", "kp_passport": "серія ___ № _______",
 }
 BLANKS = {**{key: "______________" for key in SETTING_KEYS}, **BLANKS}
 
@@ -70,19 +82,78 @@ def table_rows(rows):
     return out, total if priced else None
 
 
+def find_template(document, kind, signer="director"):
+    """-> путь к встроенному шаблону или None. Приложения общие для всех типов КА."""
+    if document not in DOCUMENTS or signer not in SIGNERS or kind not in TYPES:
+        return None
+    name = f"contract_{kind}_{signer}" if document == "contract" else document
+    path = TEMPLATES / f"{name}.docx"
+    if path.exists():
+        return path
+    if document == "contract" and kind == "fop":
+        return LOCAL if LOCAL.exists() else DEMO
+    return None
+
+
+def party_2(context, kind):
+    """Сторона-2 в приложениях: преамбула и реквизиты по типу КА. Формулировки как в договорах."""
+    c = context
+    contacts = [f"IBAN: {c['kp_iban']}", f"тел. {c['kp_phone']}", f"email: {c['kp_email']}"]
+    if kind == "tov":
+        name = c["kp_name"]
+        rest = f", в особі {c['kp_signer_genitive']}, що діє на підставі {c['kp_signer_basis']}"
+        title = [c["kp_short_name"]]
+        details = [c["kp_address"], f"ЄДРПОУ: {c['kp_edrpou']}", contacts[0], c["kp_tax_line"], *contacts[1:]]
+    elif kind == "fiz":
+        name = f"Фізична особа — громадянин України {c['kp_name']}"
+        rest = (f", що діє на підставі власного волевиявлення, паспорт {c['kp_passport']}, виданий "
+                f"{c['kp_passport_by']}, реєстраційний номер облікової картки платника податків {c['kp_code']}")
+        title = ["Фізична особа – громадянин України", c["kp_name"]]
+        details = [f"РНОКПП {c['kp_code']}", c["kp_address"], *contacts]
+    else:
+        name = f"Фізична особа – підприємець {c['kp_name']}"
+        rest = (f", РНОКПП {c['kp_code']}, що діє на підставі державної реєстрації в якості фізичної особи – "
+                f"підприємця (дата реєстрації {c['kp_reg_date']}, номер реєстрації {c['kp_reg_number']})")
+        title = ["Фізична особа – підприємець", c["kp_name"]]
+        details = [f"РНОКПП {c['kp_code']}", c["kp_address"], contacts[0], c["kp_tax_line"], *contacts[1:]]
+    return {"party_2_name": name, "party_2_rest": rest, "party_2_title": title, "party_2_details": details}
+
+
 def fill(values, template=None):
     """values: поля формы. -> байты готового .docx"""
     context = {key: str(values.get(key, "")).strip() for key in BLANKS}
-    context["kp_short"] = short_name(context["kp_name"]) if context["kp_name"] else ""
-    context = {key: value or BLANKS[key] for key, value in context.items()}
+    kind = values.get("type") or "fop"
+    document = values.get("document") or "contract"
+    signatory = str(values.get("kp_signer_name", "")).strip() if kind == "tov" else context["kp_name"]
+    context["kp_short"] = short_name(signatory) if signatory else ""
+    vat = str(values.get("kp_vat", "")).strip()
+    tax = ", ".join(filter(None, [f"ІПН № {vat}" if vat else "", context["kp_tax"]]))
+    passport_by = " ".join(str(values.get(k, "")).strip() for k in ("kp_passport_issuer", "kp_passport_date"))
+    context = {key: value or BLANKS.get(key, "____________") for key, value in context.items()}
+    if kind == "tov" and not str(values.get("kp_name", "")).strip():
+        context["kp_name"] = "Товариство з обмеженою відповідальністю «________________»"
+    context["kp_tax_line"] = tax or BLANKS["kp_tax"]
+    context["kp_passport_by"] = passport_by.strip() or "______________________________"
+    context["city_kyiv"] = str(values.get("city", "")).strip() or "Київ"
     if context["nb_proxy_date"] != BLANKS["nb_proxy_date"]:
         context["nb_proxy_date"] = date_digits(context["nb_proxy_date"])
     context["contract_date"] = long_date(values.get("contract_date"))
-    context["act_date"] = long_date(values.get("act_date") or values.get("contract_date"))
+    # у приложения своя дата: дату договора вместо неё подставлять нельзя
+    context["act_date"] = long_date(values.get("act_date")
+                                    or (values.get("contract_date") if document == "contract" else None))
+    context["end_date"] = long_date(values.get("end_date"))
+    base = str(values.get("contract_date") or "")
+    context["contract_date_digits"] = date_digits(base) if base else "__.__.20__"
+    context["paper"] = values.get("signing") == "paper"
     context["rows"], total = table_rows(values.get("rows") or [])
     context["total"] = amount_full(total) if total is not None else "_____ (___________________________________)"
 
-    template = DocxTemplate(template or (LOCAL if LOCAL.exists() else DEMO))
+    context.update(party_2(context, kind))
+
+    template = template or find_template(document, kind, values.get("signer") or "director")
+    if template is None:
+        raise FillError("Нет шаблона для этого документа, см. README, раздел «Шаблоны»")
+    template = DocxTemplate(template)
     template.render(context, autoescape=True)
     out = io.BytesIO()
     template.save(out)

@@ -1,4 +1,5 @@
 """Локальный веб-интерфейс. Запуск: python app.py"""
+import json
 import os
 import re
 import threading
@@ -7,14 +8,16 @@ from urllib.parse import quote
 
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
-from blankomat import settings
+from blankomat import custom, settings
 from blankomat.extract import ExtractError, extract, find_tesseract
-from blankomat.fill import FillError, fill
+from blankomat.fields import TYPES, template_fields
+from blankomat.fill import DOCUMENTS, SIGNERS, FillError, fill, find_template
 from blankomat.parse import check, merge
 
 PORT = int(os.environ.get("BLANKOMAT_PORT", 8765))
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 60 * 1024 * 1024
+app.json.sort_keys = False  # порядок полей в форме как в fields.py
 
 
 @app.before_request
@@ -22,7 +25,7 @@ def only_this_computer():
     # Чужой сайт, открытый в том же браузере, не должен обращаться к программе.
     if request.host not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"):
         abort(403)
-    if request.method == "POST" and request.headers.get("X-Requested-With") != "blankomat":
+    if request.method not in ("GET", "HEAD") and request.headers.get("X-Requested-With") != "blankomat":
         abort(403)
 
 
@@ -39,6 +42,48 @@ def favicon():
 @app.get("/api/status")
 def status():
     return jsonify(tesseract=bool(find_tesseract()))
+
+
+@app.errorhandler(FillError)
+def fill_error(e):
+    return jsonify(error=str(e)), 400
+
+
+@app.get("/api/types")
+def types():
+    result = {}
+    for kind, t in TYPES.items():
+        # встроенные документы, для которых на этом компьютере есть шаблоны
+        documents = {document: {"label": label,
+                                "signers": {s: n for s, n in SIGNERS.items()
+                                            if document == "contract" and find_template(document, kind, s)}}
+                     for document, (label, _) in DOCUMENTS.items() if find_template(document, kind)}
+        result[kind] = {**t, "template_fields": template_fields(kind), "documents": documents}
+    return jsonify(types=result)
+
+
+@app.get("/api/templates")
+def get_templates():
+    return jsonify(custom.listing())
+
+
+@app.post("/api/templates/inspect")
+def inspect_template():
+    return jsonify(custom.inspect(request.files["file"].read()))
+
+
+@app.post("/api/templates")
+def post_template():
+    form = request.form
+    template_id = custom.save(request.files["file"].read(), form["name"], form["type"],
+                              json.loads(form["mapping"]))
+    return jsonify(id=template_id)
+
+
+@app.delete("/api/templates/<template_id>")
+def delete_template(template_id):
+    custom.delete(template_id)
+    return "", 204
 
 
 @app.get("/api/settings")
@@ -63,7 +108,10 @@ def api_extract():
             files.append({"name": upload.filename, "method": method, "text": text})
         except ExtractError as e:
             files.append({"name": upload.filename, "error": str(e)})
-    fields = merge(documents)
+    kind = request.form.get("type", "fop")
+    if kind not in TYPES:
+        abort(400)
+    fields = merge(documents, kind)
     for key, warning in check({k: f["value"] for k, f in fields.items()}).items():
         fields[key]["warnings"].append(warning)
     return jsonify(files=files, fields=fields)
@@ -72,12 +120,18 @@ def api_extract():
 @app.post("/api/generate")
 def api_generate():
     values = request.get_json()
-    try:
+    template_id, prefix = values.get("template"), "Договір"
+    meta = {"type": values.get("type") or "fop"}
+    if template_id:
+        template, meta = custom.load(template_id)
+        data = custom.render(template, meta["mapping"], values)
+    else:
         data = fill(values)
-    except FillError as e:
-        return jsonify(error=str(e)), 400
-    surname = (values.get("kp_name") or "КА").split()[0]
-    name = f"Договір_{values.get('contract_number') or 'без номера'}_{surname}.docx"
+        prefix = DOCUMENTS[values.get("document") or "contract"][1]
+    who = (values.get("kp_short_name") or values.get("kp_name") or "КА").strip()
+    if meta["type"] != "tov":
+        who = who.split()[0]  # у людей в имени файла только фамилия
+    name = f"{prefix}_{values.get('contract_number') or 'без номера'}_{who[:60]}.docx"
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "-", name)
     return Response(
         data,
