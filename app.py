@@ -10,8 +10,9 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from blankomat import custom, settings
 from blankomat.extract import ExtractError, extract, find_tesseract
-from blankomat.fields import TYPES, template_fields
-from blankomat.fill import DOCUMENTS, SIGNERS, FillError, fill, find_template
+from blankomat.fields import LEASE_INPUTS, TYPES, template_fields
+from blankomat.fill import (FAMILIES, LEASE_FIELDS, PLACEMENTS, SIGNERS, FillError, fill,
+                            find_template)
 from blankomat.parse import check, merge
 
 PORT = int(os.environ.get("BLANKOMAT_PORT", 8765))
@@ -49,16 +50,34 @@ def fill_error(e):
     return jsonify(error=str(e)), 400
 
 
+def builtin_documents(kind, family):
+    """Встроенные документы, для которых на этом компьютере есть шаблоны."""
+    result = {}
+    for document, (label, _) in FAMILIES[family][1].items():
+        lease = family == "lease"
+        places = list(PLACEMENTS) if lease and document == "contract" else [None]
+        found = [(s, p) for s in SIGNERS for p in places if find_template(document, kind, s, family, p)]
+        if not found:
+            continue
+        # у приложений «нам платять» подписант не выбирается
+        signers = {s: n for s, n in SIGNERS.items() if any(s == f for f, _ in found)}
+        result[document] = {
+            "label": label,
+            "signers": signers if lease or document == "contract" else {},
+            "placements": {p: n for p, n in PLACEMENTS.items() if any(p == f for _, f in found)},
+            "fields": {k: LEASE_INPUTS[k] for k in LEASE_FIELDS.get(document, [])} if lease else {},
+        }
+    return result
+
+
 @app.get("/api/types")
 def types():
     result = {}
     for kind, t in TYPES.items():
-        # встроенные документы, для которых на этом компьютере есть шаблоны
-        documents = {document: {"label": label,
-                                "signers": {s: n for s, n in SIGNERS.items()
-                                            if document == "contract" and find_template(document, kind, s)}}
-                     for document, (label, _) in DOCUMENTS.items() if find_template(document, kind)}
-        result[kind] = {**t, "template_fields": template_fields(kind), "documents": documents}
+        families = {family: {"label": label, "documents": builtin_documents(kind, family)}
+                    for family, (label, _) in FAMILIES.items()}
+        result[kind] = {**t, "template_fields": template_fields(kind),
+                        "families": {k: f for k, f in families.items() if f["documents"]}}
     return jsonify(types=result)
 
 
@@ -127,7 +146,7 @@ def api_generate():
         data = custom.render(template, meta["mapping"], values)
     else:
         data = fill(values)
-        prefix = DOCUMENTS[values.get("document") or "contract"][1]
+        prefix = FAMILIES[values.get("family") or "placement"][1][values.get("document") or "contract"][1]
     who = (values.get("kp_short_name") or values.get("kp_name") or "КА").strip()
     if meta["type"] != "tov":
         who = who.split()[0]  # у людей в имени файла только фамилия

@@ -25,6 +25,32 @@ DOCUMENTS = {
     "du_stop": ("ДУ: припинення договору", "ДУ припинення"),
     "du_price": ("ДУ: зміна плати", "ДУ зміна плати"),
 }
+# аренда: контрагент сдаёт нам место под почтомат
+LEASE_DOCUMENTS = {
+    "contract": ("Договір оренди", "Договір оренди"),
+    "act_accept": ("Акт приймання-передачі", "Акт приймання"),
+    "act_grace": ("Акт приймання з пільговими місяцями (1 грн)", "Акт приймання 1 грн"),
+    "act_return": ("Акт повернення приміщення", "Акт повернення"),
+    "act_death": ("Акт повернення: смерть орендодавця", "Акт повернення"),
+    "du_stop": ("ДУ: припинення договору", "ДУ припинення"),
+    "du_price": ("ДУ: зміна орендної плати", "ДУ зміна плати"),
+    "du_holiday": ("ДУ: орендні канікули", "ДУ канікули"),
+}
+# какие поля из fields.LEASE_INPUTS спрашивать для документа
+LEASE_FIELDS = {
+    "contract": ["premises_basis", "kp_tax_status", "kp_accountant_name", "kp_accountant_phone"],
+    "act_accept": ["vat"],
+    "act_grace": ["grace_month_1", "grace_month_2", "grace_month_3", "vat"],
+    "act_death": ["death_certificate"],
+    "du_stop": ["kp_bank"],
+    "du_price": ["vat", "price_change", "kp_bank"],
+    "du_holiday": ["holiday_from", "holiday_to", "kp_bank"],
+}
+FAMILIES = {
+    "placement": ("Розміщення поштоматів (нам платять)", DOCUMENTS),
+    "lease": ("Оренда місця під поштомат (платимо ми)", LEASE_DOCUMENTS),
+}
+PLACEMENTS = {"outdoor": "вуличний", "indoor": "внутрішній"}
 SIGNERS = {"director": "директор", "rep": "представник за довіреністю"}
 
 # что подставить, если поле пустое: прочерк, чтобы дописать от руки
@@ -37,6 +63,12 @@ BLANKS = {
     "nb_proxy_date": "___", "doc_number": "___", "kp_edrpou": "______________",
     "kp_short_name": "ТОВ «____________________»", "kp_signer_genitive": "директора ____________________",
     "kp_signer_basis": "Статуту", "kp_passport": "серія ___ № _______",
+    # аренда, см. docs/lease_fop.md
+    "premises_basis": "______________", "kp_tax_status": "має статус ______________",
+    "kp_accountant_name": "______________", "kp_accountant_phone": "______________",
+    "kp_bank": "______________", "vat": "______________", "price_change": "змінити",
+    "death_certificate": "______________", "grace_month_1": "__________ 202_ р.",
+    "grace_month_2": "__________ 202_ р.", "grace_month_3": "__________ 202_ р.",
 }
 BLANKS = {**{key: "______________" for key in SETTING_KEYS}, **BLANKS}
 
@@ -72,7 +104,8 @@ def table_rows(rows):
     out, total, priced = [], Decimal(0), False
     rows = [r for r in rows if any(str(v).strip() for v in r.values())]
     for n, row in enumerate(rows or [{}], 1):
-        item = {k: str(row.get(k, "")).strip() for k in ("config", "qty", "state", "place", "price")}
+        keys = ("config", "qty", "state", "place", "price", "area", "spot")
+        item = {k: str(row.get(k, "")).strip() for k in keys}
         if item["price"]:
             qty = number(item["qty"] or 1, f"Строка {n}, количество")
             total += qty * number(item["price"], f"Строка {n}, плата")
@@ -82,10 +115,24 @@ def table_rows(rows):
     return out, total if priced else None
 
 
-def find_template(document, kind, signer="director"):
-    """-> путь к встроенному шаблону или None. Приложения общие для всех типов КА."""
-    if document not in DOCUMENTS or signer not in SIGNERS or kind not in TYPES:
+def total_area(rows):
+    areas = [number(r["area"], f"Строка {n}, площадь") for n, r in enumerate(rows, 1) if r["area"]]
+    return f"{sum(areas):f}".replace(".", ",") if areas else "________"
+
+
+def find_template(document, kind, signer="director", family="placement", placement=None):
+    """-> путь к встроенному шаблону или None.
+
+    Приложения «нам платять» общие для всех типов КА и подписантов, у аренды свои на каждого.
+    """
+    if family not in FAMILIES or document not in FAMILIES[family][1] or signer not in SIGNERS or kind not in TYPES:
         return None
+    if family == "lease":
+        if document == "contract" and placement not in PLACEMENTS:
+            return None
+        parts = ("lease", document, kind, placement if document == "contract" else None, signer)
+        path = TEMPLATES / f"{'_'.join(filter(None, parts))}.docx"
+        return path if path.exists() else None
     name = f"contract_{kind}_{signer}" if document == "contract" else document
     path = TEMPLATES / f"{name}.docx"
     if path.exists():
@@ -141,16 +188,22 @@ def fill(values, template=None):
     # у приложения своя дата: дату договора вместо неё подставлять нельзя
     context["act_date"] = long_date(values.get("act_date")
                                     or (values.get("contract_date") if document == "contract" else None))
-    context["end_date"] = long_date(values.get("end_date"))
+    for key in ("end_date", "holiday_from", "holiday_to"):
+        context[key] = long_date(values.get(key))
+    manager = str(values.get("manager_name", "")).strip()
+    context["manager_short"] = short_name(manager) if manager else "____________"
     base = str(values.get("contract_date") or "")
     context["contract_date_digits"] = date_digits(base) if base else "__.__.20__"
     context["paper"] = values.get("signing") == "paper"
     context["rows"], total = table_rows(values.get("rows") or [])
     context["total"] = amount_full(total) if total is not None else "_____ (___________________________________)"
 
+    context["total_area"] = total_area(context["rows"])
+
     context.update(party_2(context, kind))
 
-    template = template or find_template(document, kind, values.get("signer") or "director")
+    template = template or find_template(document, kind, values.get("signer") or "director",
+                                         values.get("family") or "placement", values.get("placement"))
     if template is None:
         raise FillError("Нет шаблона для этого документа, см. README, раздел «Шаблоны»")
     template = DocxTemplate(template)

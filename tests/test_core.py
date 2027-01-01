@@ -11,6 +11,7 @@ from unittest import mock
 from docx import Document
 from docx.enum.text import WD_COLOR_INDEX
 
+import app
 from blankomat import custom
 from blankomat.extract import extract
 from blankomat.fill import DEMO, DOCUMENTS, LOCAL, SIGNERS, TEMPLATES as TEMPLATE_DIR, FillError, fill, find_template
@@ -19,7 +20,9 @@ from blankomat.parse import find_registration, merge, parse
 from blankomat.settings import KEYS
 from blankomat.validate import iban_ok, rnokpp_ok
 from blankomat.words import amount_words
-from tools.prepare_templates import identify, prepare
+from tools.lease_templates import FILES as LEASE_FILES, template_name
+from tools.prepare_lease import prepare_lease
+from tools.prepare_templates import identify, prepare, sort_files
 
 # Настоящие документы в проект не копируем: тест читает их из этой папки, если она есть.
 SAMPLES = Path(os.environ.get("BLANKOMAT_SAMPLES", Path.home() / "Documents" / "scans"))
@@ -127,6 +130,21 @@ class Prepared(unittest.TestCase):
         self.assertEqual(identify("представник ДОГОВІР.docx"), "contract_tov_rep")
         self.assertEqual(identify("АПП повернення Поштоматів.docx"), "act_return")
 
+    def test_lease_names(self):
+        names = [template_name(f"{name}.docx") for name in LEASE_FILES]
+        self.assertEqual(len(set(names)), 17)
+        self.assertEqual(template_name("дог оренди фоп вуличний  поштомат - представник 05.02.2027.docx"),
+                         "lease_contract_fop_outdoor_rep")
+        self.assertIsNone(template_name("Дог оренди ФО вуличний поштомат представник 01.03.2025.docx"))
+
+    def test_unknown_files_are_skipped(self):
+        convert, lease, skipped = sort_files([Path(name) for name in (
+            "директор ДОГОВІР РОЗМІЩЕННЯ ПОШТОМАТІВ.docx", "АПП 1 оренда ФОП - представник.docx",
+            "Дог сервітуту.docx", "~$Дог сервітуту.docx")])
+        self.assertEqual(list(convert), ["contract_tov_director"])
+        self.assertEqual(list(lease), ["lease_act_accept_fop_rep"])
+        self.assertEqual(skipped, ["Дог сервітуту.docx"])
+
     def test_contract(self):
         text = self.convert("contract_tov_director", [
             "ДОГОВІР РОЗМІЩЕННЯ ПОШТОМАТІВ №_______", "м. ____\t\t_____________2026 року",
@@ -164,6 +182,108 @@ class Prepared(unittest.TestCase):
                         self.assertNotIn("{", text)
                         for expected in ("7/26", "Харків", "Ромашка", "UA213223130000026007233566001"):
                             self.assertIn(expected, text)
+
+
+class Lease(unittest.TestCase):
+    VALUES = {"type": "fop", "contract_number": "7/26", "doc_number": "2", "city": "Харків",
+              "contract_date": "2026-03-05", "act_date": "2026-11-20", "kp_name": "Тест Петро Іванович",
+              "kp_code": "1234567899", "kp_iban": "UA213223130000026007233566001", "vat": "без ПДВ",
+              "manager_name": "Менеджер Марія Миколаївна", "nb_proxy_number": "15",
+              "nb_proxy_date": "2026-01-10",
+              "rows": [{"place": "вул. Тестова, 1", "area": "1", "price": "100"},
+                       {"place": "вул. Тестова, 2", "area": "1,5", "price": "50"}]}
+
+    def convert(self, name, build):
+        doc = Document()
+        build(doc)
+        with tempfile.TemporaryDirectory() as folder:
+            source, target = Path(folder) / "in.docx", Path(folder) / "out.docx"
+            doc.save(source)
+            _, left = prepare_lease(source, target, name)
+            data = fill(dict(self.VALUES, document=name.split("_")[1]), target)
+        self.assertEqual(left, [])
+        text = document_text(data)
+        self.assertNotIn("{", text)
+        return text
+
+    def test_requisites_after_the_act_form_are_filled(self):
+        def build(doc):
+            for line in ("ДОГОВІР №_______", "ФОРМА ЩОМІСЯЧНОГО АКТА", "АКТ наданих послуг №___",
+                         "Договір №____ від “___” ______ 202_р.", "___ грн. __ коп.",
+                         "КІНЕЦЬ ФОРМИ ЩОМІСЯЧНОГО АКТА", "РНОКПП_______", "Представник______ _____."):
+                doc.add_paragraph(line)
+
+        text = self.convert("lease_contract_fop_outdoor_rep", build)
+        for expected in ("ДОГОВІР №7/26", "АКТ наданих послуг №___", "Договір №7/26 від «05» березня 2026 р.",
+                         "РНОКПП 1234567899", "Представник ______________ Менеджер М.М."):
+            self.assertIn(expected, text)
+        self.assertNotIn("М.М..", text)
+
+    def test_death_act_witnesses_stay_blank(self):
+        def build(doc):
+            for line in ("АКТ № 9", "Акт складено представниками Орендаря", "Свідок А.А. ________",
+                         "Свідок Б. _ ________"):
+                doc.add_paragraph(line)
+            doc.add_table(rows=2, cols=2).rows[0].cells[0].text = "№ п/п"
+
+        text = self.convert("lease_act_death_fop_rep", build)
+        self.assertEqual(text.count("______________________ ______________________"), 2)
+        for unexpected in ("Свідок", "Тест П.І."):
+            self.assertNotIn(unexpected, text)
+
+    def test_act(self):
+        def build(doc):
+            doc.add_paragraph("АКТ №__ ______ __")
+            doc.add_paragraph("до договору оренди № _____від “___” _______202_ року")
+            doc.add_paragraph("Довіреності № _____ від __.__.202__ року")
+            doc.add_paragraph("загальною площею ______ кв.м.")
+            table = doc.add_table(rows=3, cols=2)
+            for row, texts in zip(table.rows, (("№ п/п", "Приміщення"), ("1", "приклад"), ("2", "приклад"))):
+                for cell, value in zip(row.cells, texts):
+                    cell.text = value
+
+        text = self.convert("lease_act_return_fop_rep", build)
+        for expected in ("АКТ №2", "№ 7/26 від «05» березня 2026 року", "№ 15 від 10.01.2026 року",
+                         "площею 2,5 кв.м.", "вул. Тестова, 2, площа 1,5 м2"):
+            self.assertIn(expected, text)
+        self.assertNotIn("приклад", text)
+
+    def test_choice_of_template(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("lease_contract_fop_indoor_rep", "lease_act_death_fop_rep", "lease_du_stop_fop_director"):
+                (Path(folder) / f"{name}.docx").touch()
+            with mock.patch("blankomat.fill.TEMPLATES", Path(folder)):
+                self.assertIsNotNone(find_template("contract", "fop", "rep", "lease", "indoor"))
+                for args in (("contract", "fop", "rep", "lease", "outdoor"), ("contract", "fop", "rep", "lease"),
+                             ("contract", "tov", "rep", "lease", "indoor"), ("act_death", "fop", "director", "lease"),
+                             ("du_holiday", "fop", "rep"), ("contract", "fop", "rep", "lease", "../x")):
+                    self.assertIsNone(find_template(*args), args)
+                documents = app.builtin_documents("fop", "lease")
+        self.assertEqual(list(documents), ["contract", "act_death", "du_stop"])
+        self.assertEqual(list(documents["contract"]["placements"]), ["indoor"])
+        self.assertEqual(list(documents["act_death"]["signers"]), ["rep"])
+        self.assertIn("kp_bank", documents["du_stop"]["fields"])
+
+    def test_manager_signs_as_representative(self):
+        def build(doc):
+            for line in ("в особі представника _______, що діє", "Представник______ _____.",
+                         "Відповідальний менеджер_______", "Директор ______ Іван ТЕСТ"):
+                doc.add_paragraph(line)
+
+        self.VALUES = dict(self.VALUES, nb_rep="Менеджер Марії Миколаївни", manager_phone="000")
+        text = self.convert("lease_contract_fop_indoor_rep", build)
+        for expected in ("представника Менеджер Марії Миколаївни,", "Представник ______________ Менеджер М.М.",
+                         "менеджер Менеджер Марія Миколаївна 000"):
+            self.assertIn(expected, text)
+
+    def test_local_templates(self):
+        """Настоящие шаблоны есть только на рабочей машине."""
+        for path in sorted(TEMPLATE_DIR.glob("lease_*.docx")):
+            with self.subTest(path.name):
+                document = path.stem.removeprefix("lease_").split("_fop")[0]
+                text = document_text(fill(dict(self.VALUES, document=document), path))
+                self.assertNotIn("{", text)
+                self.assertIn("7/26", text)
 
 
 class Core(unittest.TestCase):

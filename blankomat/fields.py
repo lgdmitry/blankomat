@@ -62,6 +62,24 @@ TYPES["fop"]["auto"] = list(TYPES["fop"]["fields"])
 CONTRACT = {"city": "Населений пункт", "contract_number": "Номер договору", "contract_date": "Дата договору"}
 
 
+# поля документов аренды, которых нет в карточке КА: вводятся вручную
+LEASE_INPUTS = {
+    "premises_basis": {"label": "Право орендодавця на приміщення («на підставі …»)"},
+    "kp_tax_status": {"label": "Фраза в договорі: «Орендодавець підтверджує, що …»"},
+    "kp_accountant_name": {"label": "Відповідальний за бухоблік орендодавця (ПІП)"},
+    "kp_accountant_phone": {"label": "Його телефон"},
+    "kp_bank": {"label": "Банк орендодавця (назва)"},
+    "vat": {"label": "Орендна плата", "options": ["", "з ПДВ", "без ПДВ"]},
+    "price_change": {"label": "Орендну плату", "options": ["", "збільшити", "зменшити"]},
+    "holiday_from": {"label": "Канікули з", "type": "date"},
+    "holiday_to": {"label": "Канікули по", "type": "date"},
+    "death_certificate": {"label": "Свідоцтво про смерть (серія і номер)"},
+    "grace_month_1": {"label": "Перший пільговий місяць («вересень 2026 р.»)"},
+    "grace_month_2": {"label": "Другий пільговий місяць"},
+    "grace_month_3": {"label": "Повна плата починаючи з"},
+}
+
+
 def template_fields(kind):
     """Что можно подставить в пропуск своего шаблона."""
     fields = dict(TYPES[kind]["fields"])

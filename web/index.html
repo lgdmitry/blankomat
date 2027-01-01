@@ -36,9 +36,12 @@
 
 <div class="grid">
   <label><span>Контрагент</span><select id="type"></select></label>
+  <label id="familybox"><span>Вид договору</span><select id="family"></select></label>
   <label><span>Документ</span><select id="template"></select></label>
+  <label id="placementbox"><span>Поштомат</span><select id="placement"></select></label>
   <label id="signerbox"><span>С нашей стороны подписывает</span><select id="signer"></select></label>
 </div>
+<div id="proxywarn" class="warn"></div>
 <p><button id="deltemplate" type="button" hidden>Удалить этот шаблон</button></p>
 
 <details id="add">
@@ -83,14 +86,15 @@
   <label><span>Населений пункт (м.)</span><input type="text" id="city"></label>
   <label><span>Номер договору</span><input type="text" id="contract_number"></label>
   <label><span>Дата договору</span><input type="date" id="contract_date"></label>
-  <label data-docs="contract"><span>Дата акту (пусто: как у договора)</span><input type="date" id="act_date"></label>
-  <label data-docs="act_return du_stop du_price"><span>Дата договору</span><input type="date" id="base_date"></label>
-  <label data-docs="act_return du_stop du_price"><span id="docnumberlabel"></span><input type="text" id="doc_number"></label>
-  <label data-docs="act_return du_stop du_price"><span id="docdatelabel"></span><input type="date" id="doc_date"></label>
-  <label data-docs="du_stop"><span>Договір припиняється з</span><input type="date" id="end_date"></label>
-  <label data-docs="du_price"><span>Спосіб підписання</span><select id="signing">
+  <label id="actdatebox"><span>Дата акту (пусто: как у договора)</span><input type="date" id="act_date"></label>
+  <label id="basedatebox"><span>Дата договору</span><input type="date" id="base_date"></label>
+  <label id="docnumberbox"><span id="docnumberlabel"></span><input type="text" id="doc_number"></label>
+  <label id="docdatebox"><span id="docdatelabel"></span><input type="date" id="doc_date"></label>
+  <label id="enddatebox"><span>Договір припиняється з</span><input type="date" id="end_date"></label>
+  <label id="signingbox"><span>Спосіб підписання</span><select id="signing">
     <option value="electronic">електронно (ЕДО)</option><option value="paper">на папері</option></select></label>
 </div>
+<div class="grid" id="extra"></div>
 <div class="grid" id="manual"></div>
 
 <div id="act">
@@ -111,11 +115,17 @@
 <script>
 const $ = s => document.querySelector(s);
 let TYPES = {}, templates = [], documents = [], blanks = [];
-const MANUAL = ["city", "contract_number", "contract_date", "act_date", "doc_number", "end_date", "signing", "signer"];
+const MANUAL = ["city", "contract_number", "contract_date", "act_date", "doc_number", "end_date", "signing", "signer",
+  "family", "placement"];
 const labels = () => TYPES[$("#type").value].fields;
 const current = () => templates.find(t => t.id === $("#template").value);
 const builtin = () => $("#template").value.startsWith("builtin:");
 const documentKind = () => builtin() ? $("#template").value.slice(8) : "";
+const familyDocuments = () => TYPES[$("#type").value].families[$("#family").value]?.documents || {};
+const tableName = kind => kind && ($("#family").value === "lease" ? "lease_" + kind : kind);
+const PREMISES = [["place", "Адреса приміщення"], ["area", "Площа, м2"]];
+const RENT = [...PREMISES, ["config", "Найменування обладнання"], ["spot", "Розташування у приміщенні"],
+  ["price", "Плата в місяць, грн"]];
 const TABLES = {
   contract: {title: "3. Таблица акта", columns: [["config", "Конфігурація (тип, №, RAL, комірки)"], ["qty", "Кількість"],
     ["state", "Стан"], ["place", "Місце розміщення"], ["price", "Плата за 1 шт., грн/міс"]]},
@@ -123,6 +133,11 @@ const TABLES = {
     ["state", "Стан"], ["place", "Місце розміщення"]]},
   du_price: {title: "3. Новая плата", columns: [["place", "Приміщення, площа"], ["config", "Найменування обладнання"],
     ["state", "Розташування у приміщенні"], ["price", "Щомісячна плата з ПДВ, грн"]]},
+  lease_act_accept: {title: "3. Помещения", columns: RENT},
+  lease_act_grace: {title: "3. Помещения", columns: RENT},
+  lease_du_price: {title: "3. Помещения и новая плата", columns: RENT},
+  lease_act_return: {title: "3. Возвращаемые помещения", columns: PREMISES},
+  lease_act_death: {title: "3. Возвращаемые помещения", columns: PREMISES},
 };
 const SETTINGS = ["company_director", "company_address", "company_code", "company_iban", "company_vat",
   "company_email", "company_phone", "manager_name", "manager_phone", "nb_rep", "nb_proxy_number", "nb_proxy_date"];
@@ -202,7 +217,8 @@ async function upload(list) {
 }
 
 function addRow(values = {}) {
-  const tr = el("tr"), columns = (TABLES[documentKind()] || TABLES.contract).columns;
+  const tr = el("tr"), columns = (TABLES[tableName(documentKind())] || TABLES.contract).columns;
+  tr.rowData = values;  // колонки, которых нет в этом документе, не теряются
   for (const [key] of columns) {
     const input = el("input", {type: "text", value: values[key] ?? (key === "qty" ? "1" : "")});
     input.dataset.key = key;
@@ -214,15 +230,16 @@ function addRow(values = {}) {
   $("#rows").append(tr);
 }
 
-// у каждого документа своя таблица, введённое в ней не теряется при переключении
+// введённое в таблице не теряется при переключении; у документов аренды помещения общие
 const savedRows = {};
+const store = kind => kind.startsWith("lease_") ? "lease" : kind;
 let tableKind = "";
 function drawTable(kind) {
   const table = TABLES[kind];
   if (!table || kind === tableKind) return;
-  if (tableKind) savedRows[tableKind] = rows();
+  if (tableKind) savedRows[store(tableKind)] = rows();
   tableKind = kind;
-  const kept = savedRows[kind] || [];
+  const kept = savedRows[store(kind)] || [];
   $("#tabletitle").textContent = table.title;
   $("#head").replaceChildren(...table.columns.map(([, title]) => el("th", {textContent: title})), el("th"));
   $("#rows").replaceChildren();
@@ -231,9 +248,9 @@ function drawTable(kind) {
 }
 
 function rows() {
-  return [...$("#rows").rows].map(tr => Object.fromEntries(
-    [...tr.querySelectorAll("input")].map(i => [i.dataset.key, i.value.trim()])))
-    .filter(r => r.config || r.state || r.place || r.price);
+  return [...$("#rows").rows].map(tr => ({...tr.rowData,
+    ...Object.fromEntries([...tr.querySelectorAll("input")].map(i => [i.dataset.key, i.value.trim()]))}))
+    .filter(r => Object.entries(r).some(([key, value]) => key !== "qty" && value));
 }
 
 function showTotal() {
@@ -251,9 +268,12 @@ async function generate() {
   }
   const kind = documentKind();
   const values = {template: builtin() ? "" : $("#template").value, document: kind || "contract",
-    type: $("#type").value, rows: TABLES[kind] ? rows() : [],
+    type: $("#type").value, rows: TABLES[tableName(kind)] ? rows() : [],
     manual: Object.fromEntries([...document.querySelectorAll("#manual input")].map(i => [i.dataset.label, i.value.trim()]))};
-  if (TABLES[kind] && !values.rows.length && !confirm("Таблица пустая. Всё равно сформировать?")) return;
+  document.querySelectorAll("#extra [data-key]").forEach(i => values[i.dataset.key] = i.value.trim());
+  const missing = missingData();
+  if (missing && !confirm(missing + " Всё равно сформировать?")) return;
+  if (TABLES[tableName(kind)] && !values.rows.length && !confirm("Таблица пустая. Всё равно сформировать?")) return;
   [...MANUAL, ...SETTINGS, ...Object.keys(labels())].forEach(k => values[k] = $("#" + k).value.trim());
   if (kind && kind !== "contract") {  // у приложения дата договора и своя дата вводятся отдельно
     values.contract_date = $("#base_date").value;
@@ -285,28 +305,67 @@ window.ondragover = window.ondrop = e => e.preventDefault();
 $("#addrow").onclick = addRow;
 $("#go").onclick = generate;
 
+// наших данных о менеджере и доверенности не хватает для встроенного документа
+function missingData() {
+  if (!builtin()) return "";
+  const empty = keys => keys.some(k => !$("#" + k).value.trim());
+  const notes = [];
+  if (empty(["manager_name"])) notes.push("Не указан ответственный менеджер.");
+  if (!$("#signerbox").hidden && $("#signer").value === "rep" && empty(["nb_rep", "nb_proxy_number", "nb_proxy_date"]))
+    notes.push("Не заполнена доверенность представителя (блок «Наши реквизиты и менеджер»).");
+  return notes.join(" ");
+}
+const showMissing = () => $("#proxywarn").textContent = missingData();
+
+// поля, свои у каждого документа; введённое переносится между документами
+const extraValues = {};
+function drawExtra(fields) {
+  $("#extra").replaceChildren(...Object.entries(fields).map(([key, f]) => {
+    const input = f.options
+      ? el("select", {}, ...f.options.map(o => new Option(o || "не выбрано", o)))
+      : el("input", {type: f.type || "text"});
+    input.dataset.key = key;
+    input.value = extraValues[key] || "";
+    input.oninput = input.onchange = () => extraValues[key] = input.value;
+    return el("label", {}, el("span", {textContent: f.label}), input);
+  }));
+}
+
+function choose(select, options) {
+  const before = select.value;
+  select.replaceChildren(...Object.entries(options).map(([key, label]) => new Option(label, key)));
+  if (options[before]) select.value = before;
+}
+
 // что показывать зависит от выбранного документа
 function showTemplate() {
   const t = current(), own = !builtin(), kind = documentKind();
   $("#settings").hidden = own;
-  $("#act").hidden = !TABLES[kind];
+  $("#act").hidden = !TABLES[tableName(kind)];
   $("#deltemplate").hidden = !t;
-  drawTable(kind);
+  drawTable(tableName(kind));
 
-  const signers = TYPES[$("#type").value].documents[kind]?.signers || {};
-  const signer = $("#signer").value;
-  $("#signer").replaceChildren(...Object.entries(signers).map(([key, label]) => new Option(label, key)));
-  if (signers[signer]) $("#signer").value = signer;
-  $("#signerbox").hidden = !Object.keys(signers).length;
+  const info = familyDocuments()[kind] || {};
+  for (const [name, options] of [["signer", info.signers || {}], ["placement", info.placements || {}]]) {
+    choose($("#" + name), options);
+    $("#" + name + "box").hidden = !Object.keys(options).length;
+  }
+  drawExtra(info.fields || {});
 
-  document.querySelectorAll("#contract [data-docs]").forEach(l => l.hidden = !l.dataset.docs.split(" ").includes(kind));
+  const lease = $("#family").value === "lease";
   const used = new Set(t ? t.mapping.map(r => r.key) : []);
   const appendix = kind && kind !== "contract";
   $("#city").parentElement.hidden = own && !used.has("city");
   $("#contract_number").parentElement.hidden = own && !used.has("contract_number");
   $("#contract_date").parentElement.hidden = appendix || (own && !used.has("contract_date"));
-  $("#docnumberlabel").textContent = kind === "act_return" ? "Номер акту" : "Номер дод. угоди";
-  $("#docdatelabel").textContent = kind === "act_return" ? "Дата акту" : "Дата дод. угоди";
+  $("#actdatebox").hidden = own || kind !== "contract" || lease;
+  for (const id of ["basedatebox", "docnumberbox", "docdatebox"]) $("#" + id).hidden = !appendix;
+  $("#enddatebox").hidden = kind !== "du_stop";
+  $("#signingbox").hidden = kind !== "du_price" || lease;
+  const act = String(kind).startsWith("act");
+  $("#docnumberlabel").textContent = act ? "Номер акту" : "Номер дод. угоди";
+  $("#docdatelabel").textContent = act ? "Дата акту" : "Дата дод. угоди";
+  showMissing();
 
   const names = new Set((t ? t.mapping : []).filter(r => r.kind === "manual").map(r => r.label));
   $("#manual").replaceChildren(...[...names].map(name => {
@@ -318,8 +377,11 @@ function showTemplate() {
 
 function showTemplates(selected) {
   const kind = $("#type").value, before = $("#template").value;
+  const families = Object.fromEntries(Object.entries(TYPES[kind].families).map(([key, f]) => [key, f.label]));
+  choose($("#family"), families);
+  $("#familybox").hidden = Object.keys(families).length < 2;
   const options = [
-    ...Object.entries(TYPES[kind].documents).map(([key, d]) => new Option(d.label, "builtin:" + key)),
+    ...Object.entries(familyDocuments()).map(([key, d]) => new Option(d.label, "builtin:" + key)),
     ...templates.filter(t => t.type === kind).map(t => new Option(t.name, t.id))];
   if (!options.length) options.push(new Option("нет шаблонов, добавьте свой", ""));
   $("#template").replaceChildren(...options);
@@ -399,6 +461,8 @@ async function deleteTemplate() {
 }
 
 $("#template").onchange = showTemplate;
+$("#family").onchange = () => showTemplates();
+$("#signer").onchange = showMissing;
 $("#tfile").onchange = inspectTemplate;
 $("#tsave").onclick = saveTemplate;
 $("#deltemplate").onclick = deleteTemplate;
@@ -425,10 +489,12 @@ async function saveSettings() {
   const body = JSON.stringify(Object.fromEntries(SETTINGS.map(k => [k, $("#" + k).value])));
   const r = await fetch("/api/settings", {method: "POST", headers: {...HEADERS, "Content-Type": "application/json"}, body});
   $("#saved").textContent = r.ok ? "Сохранено" : "Не удалось сохранить";
+  showMissing();
 }
 fetch("/api/settings").then(r => r.json()).then(s => {
   SETTINGS.forEach(k => { $("#" + k).value = s[k]; $("#" + k).onchange = saveSettings; });
   $("#settings").open = !s.manager_name || !s.company_code;
+  if (Object.keys(TYPES).length) showMissing();
 });
 fetch("/api/status").then(r => r.json()).then(s => {
   if (!s.tesseract) $("#files").textContent = "Tesseract не найден: фото и скриншоты не будут распознаваться (см. README).";

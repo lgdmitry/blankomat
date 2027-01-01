@@ -2,8 +2,9 @@
 
 Запуск:  python tools/prepare_templates.py ~/Documents/scans/templates
 
-Вид документа определяется по имени файла. Результат кладётся в templates_docx/
-и в git не попадает. После изменения исходных шаблонов запустите скрипт заново.
+Вид документа определяется по имени файла: аренда по таблице из lease_templates.py,
+договоры «нам платять» по словам в имени. Остальные файлы пропускаются и перечисляются.
+Результат кладётся в templates_docx/ и в git не попадает. После изменения исходных шаблонов запустите скрипт заново.
 """
 import copy
 import re
@@ -19,6 +20,7 @@ from docx.text.run import Run
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from blankomat import settings  # noqa: E402
 from blankomat.fill import TEMPLATES  # noqa: E402
+from tools.lease_templates import template_name  # noqa: E402
 from tools.prepare_template import loop_row, strip_links, text_of  # noqa: E402
 
 
@@ -142,6 +144,26 @@ def identify(name):
             return document
     kind = "fop" if "фоп" in name else "fiz" if "фо громадянин" in name else "tov"
     return f"contract_{kind}_{'rep' if 'представник' in name else 'director'}"
+
+
+def sort_files(paths):
+    """-> (что конвертировать, аренда без конвертера, незнакомые файлы)."""
+    convert, lease, skipped = {}, {}, []
+    for path in paths:
+        if path.name.startswith("~$"):
+            continue  # служебный файл открытого в Word документа
+        name = template_name(path.name)
+        if name:
+            target = lease
+        elif re.search("розміщення|платять", path.name, re.IGNORECASE):
+            name, target = identify(path.name), convert
+        else:
+            skipped.append(path.name)
+            continue
+        if name in target:
+            sys.exit(f"Два файла для одного вида документа: {target[name].name} и {path.name}")
+        target[name] = path
+    return convert, lease, skipped
 
 
 def paragraphs(node):
@@ -314,21 +336,25 @@ def prepare(src, dst, name):
 
 
 def main(folder):
-    files = {}
-    for path in sorted(Path(folder).glob("*.docx")):
-        if path.name.startswith("~$"):
-            continue  # служебный файл открытого в Word документа
-        name = identify(path.name)
-        if name in files:
-            sys.exit(f"Два файла для одного вида документа: {files[name].name} и {path.name}")
-        files[name] = path
-    if not files:
-        sys.exit("В папке нет файлов .docx")
+    from tools.prepare_lease import prepare_lease  # он сам берёт отсюда помощников
+
+    files, lease, skipped = sort_files(sorted(Path(folder).glob("*.docx")))
+    if not files and not lease:
+        sys.exit("В папке нет знакомых шаблонов .docx")
     found = {}
     for name, path in files.items():
         for key, value in prepare(path, TEMPLATES / f"{name}.docx", name).items():
             found.setdefault(key, value)
         print(f"{name}.docx  <-  {path.name}")
+    for name, path in lease.items():
+        company, left = prepare_lease(path, TEMPLATES / f"{name}.docx", name)
+        for key, value in company.items():
+            found.setdefault(key, value)
+        print(f"{name}.docx  <-  {path.name}")
+        for line in left:
+            print(f"  не заполнено: {line[:90]}")
+    for name in skipped:
+        print(f"пропущен: {name}")
     saved = settings.load()
     if not settings.PATH.exists():
         settings.save(found)
