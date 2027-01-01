@@ -20,7 +20,17 @@ NAME_PATTERNS = [
 IBAN = r"(?<![A-Za-zА-ЯІЇЄа-яіїє])[A-ZА-ЯІЇЄ]{1,4}[ \t]?(?:\d[ \t]?){27}(?<![ \t])(?!\d)"
 PHONE = r"(?<![\d+])(?:\+?38)?[ \-]?\(?0\d{2}\)?[ \-]?\d{3}[ \-]?\d{2}[ \-]?\d{2}(?!\d)"
 EMAIL = r"[A-Za-z0-9_.+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+"
-ADDRESS_HINT = r"\d{5}|обл\b|обл\.|місто|\bм\.|вул|\bс\.|смт|просп|пров\."
+ADDRESS_HINT = r"^україна\b|\d{5}|обл\b|обл\.|місто|\bм\.|вул|\bс\.|смт|просп|пров\."
+# адрес переносится на следующие строки: по каким признакам строка его продолжает
+ADDRESS_PART = (r"^\d{5}\b|\b(?:вул|буд|кв|корп|оф|м|с)\.|\b(?:вулиця|будинок|квартира|корпус|офіс|місто|село|"
+                r"селище|смт|проспект|просп|провулок|пров|бульвар|площа|шосе|район|р-н|область|обл)\b")
+ADDRESS_OPEN = (r"(?:,|\b(?:м|с|вул|буд|кв|обл|просп|пров)\.|"
+                r"\b(?:місто|село|смт|вулиця|проспект|провулок|будинок|квартира|офіс))$")
+# а это уже другой пункт документа
+ADDRESS_END = (r"[:@]|адрес|місцезнаходж|провадження|господар|пошти|\bтел|рнокпп|єдрпоу|\bіпн\b|iban|"
+               r"\bUA\d|\bмфо\b|банку?\b|\bдата\b")
+ADDRESS_LINES = 4
+
 ADDRESS_LABELS = [
     (r"податкова адреса", 3),
     (r"місцезнаходження(?!\s*/)", 2),
@@ -65,10 +75,11 @@ def find_address(text):
             for j, value in enumerate(candidates):
                 if not re.search(ADDRESS_HINT, value, re.I) or "господарювання" in value or "пошти" in value:
                     continue
-                k = i + (j or 0)
-                while value.endswith(",") and k + 1 < len(lines):  # перенос строки
-                    k += 1
-                    value += " " + lines[k]
+                for more in lines[i + j + 1:i + j + ADDRESS_LINES]:
+                    open_end = re.search(ADDRESS_OPEN, value, re.I)
+                    if re.search(ADDRESS_END, more, re.I) or not (open_end or re.search(ADDRESS_PART, more, re.I)):
+                        break
+                    value += " " + more
                 yield re.sub(r"\s+", " ", value).strip(" ;"), score
                 break
 
