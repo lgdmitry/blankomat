@@ -15,7 +15,7 @@ from blankomat import custom
 from blankomat.extract import extract
 from blankomat.fill import DEMO, DOCUMENTS, LOCAL, SIGNERS, TEMPLATES as TEMPLATE_DIR, FillError, fill, find_template
 from blankomat.fields import TYPES
-from blankomat.parse import merge, parse
+from blankomat.parse import find_registration, merge, parse
 from blankomat.settings import KEYS
 from blankomat.validate import iban_ok, rnokpp_ok
 from blankomat.words import amount_words
@@ -214,6 +214,25 @@ class Core(unittest.TestCase):
         self.assertEqual(found["kp_reg_date"][0][0], "02.04.2021")
         self.assertEqual(found["kp_reg_number"][0][0], "20000000000000001")
 
+    def test_registration_other_labels(self):
+        expected = ("02.04.2021", "2000000000000000001")
+        for text in (
+            "Дата та номер запису в Єдиному державному реєстрі юридичних осіб, фізичних осіб\x02підприємців "
+            "та громадських формувань:\n02.04.2021, 2000000000000000001",
+            "Дата та номер запису в Єдиному державному реєстрі юридичних осіб, фізичних осіб-\nпідприємців та "
+            "громадських формувань:\n02.04.2021, 2000000000000000001",
+            "Дата реєстрації:\n02.04.2021\nРеєстраційний номер:\n2000000000000000001",
+            "Дата державної реєстрації: 02.04.2021\nНомер державної реєстрації: 2000000000000000001",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(find_registration(text), expected)
+        for text in (
+            "Дата реєстрації: 02.04.2021\nРеєстраційний номер: 1234567899",
+            "Дата реєстрації: 02.04.2021\nРеєстраційний номер платника єдиного внеску: 10000000000000",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(find_registration(text))
+
     def test_fill(self):
         values = {
             "kp_name": "Тест Петро Іванович <&>", "contract_number": "7/26", "city": "Харків",
@@ -277,7 +296,10 @@ class Core(unittest.TestCase):
             self.assertTrue(fields[key]["value"], key)
         self.assertTrue(iban_ok(fields["kp_iban"]["value"]))
         self.assertTrue(rnokpp_ok(fields["kp_code"]["value"]))
-        self.assertEqual(fields["kp_reg_date"]["value"], "")
+        for name, _, text in documents:
+            if re.search(r"реєстрація\s+змін", text, re.I):
+                with self.subTest(name):
+                    self.assertIsNone(find_registration(text))
 
 
 if __name__ == "__main__":
