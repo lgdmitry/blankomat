@@ -8,9 +8,13 @@
   "company_vat": "000000000000",
   "company_email": "office@example.com",
   "company_phone": "000-000-00-00",
-  "manager_name": "Прізвище Ім'я",
-  "manager_phone": "0000000000",
-  "nb_rep": "",
-  "nb_proxy_number": "",
-  "nb_proxy_date": ""
+  "managers": [
+    {
+      "manager_name": "Прізвище Ім'я",
+      "manager_phone": "0000000000",
+      "nb_rep": "",
+      "nb_proxy_number": "",
+      "nb_proxy_date": ""
+    }
+  ]
 }

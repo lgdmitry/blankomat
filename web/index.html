@@ -22,6 +22,8 @@
   .blank mark { background: #ff0; color: #000; }
   .warn { color: var(--warn); opacity: 1; } .bad { color: var(--bad); opacity: 1; }
   .alt { font-size: 13px; margin: 4px 4px 0 0; }
+  .manager { margin: 10px 0; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  .manager button { align-self: end; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
   label > span { display: block; font-size: 13px; opacity: .8; }
   .scroll { overflow-x: auto; }
@@ -40,6 +42,7 @@
   <label><span>Документ</span><select id="template"></select></label>
   <label id="placementbox"><span>Поштомат</span><select id="placement"></select></label>
   <label id="signerbox"><span>С нашей стороны подписывает</span><select id="signer"></select></label>
+  <label id="managerbox" hidden><span>Менеджер</span><select id="manager"></select></label>
 </div>
 <div id="proxywarn" class="warn"></div>
 <p><button id="deltemplate" type="button" hidden>Удалить этот шаблон</button></p>
@@ -56,13 +59,11 @@
 </details>
 
 <details id="settings">
-  <summary>Наши реквизиты и менеджер (заполняются один раз, хранятся на этом компьютере)</summary>
+  <summary>Наши реквизиты и менеджеры (заполняются один раз, хранятся на этом компьютере)</summary>
+  <div id="managers"></div>
+  <button id="addmanager" type="button">+ менеджер</button>
+  <h2>Компания</h2>
   <div class="grid">
-    <label><span>Відповідальний менеджер</span><input type="text" id="manager_name"></label>
-    <label><span>Телефон менеджера</span><input type="text" id="manager_phone"></label>
-    <label><span>Представник (кого: родовий відмінок)</span><input type="text" id="nb_rep"></label>
-    <label><span>Довіреність №</span><input type="text" id="nb_proxy_number"></label>
-    <label><span>Довіреність від</span><input type="date" id="nb_proxy_date"></label>
     <label><span>Директор (кого: родовий відмінок)</span><input type="text" id="company_director"></label>
     <label><span>Директор (кому: давальний відмінок)</span><input type="text" id="company_director_dative"></label>
     <label><span>Директор у підписі («І.П. Прізвище»)</span><input type="text" id="company_director_signature"></label>
@@ -170,7 +171,11 @@ const TABLES = {
     ["key", "Ключ (назва, номер)"], ["key_qty", "Кількість, шт."], ["key_cost", "Загальна вартість, грн"]]},
 };
 const SETTINGS = ["company_director", "company_director_dative", "company_director_signature", "company_address", "company_code", "company_iban", "company_vat",
-  "company_email", "company_phone", "manager_name", "manager_phone", "nb_rep", "nb_proxy_number", "nb_proxy_date"];
+  "company_email", "company_phone"];
+// поля одного менеджера: ключ, подпись, тип
+const MANAGER = [["manager_name", "Відповідальний менеджер"], ["manager_phone", "Телефон менеджера"],
+  ["nb_rep", "Представник (кого: родовий відмінок)"], ["nb_proxy_number", "Довіреність №"],
+  ["nb_proxy_date", "Довіреність від", "date"]];
 const HEADERS = {"X-Requested-With": "blankomat"};
 
 function el(tag, props = {}, ...children) {
@@ -306,6 +311,7 @@ async function generate() {
   if (missing && !confirm(missing + " Всё равно сформировать?")) return;
   if (TABLES[tableName(kind)] && !values.rows.length && !confirm("Таблица пустая. Всё равно сформировать?")) return;
   [...MANUAL, ...SETTINGS, ...Object.keys(labels())].forEach(k => values[k] = $("#" + k).value.trim());
+  Object.assign(values, manager());
   if (kind && kind !== "contract") {  // у приложения дата договора и своя дата вводятся отдельно
     values.contract_date = $("#base_date").value;
     values.act_date = $("#doc_date").value;
@@ -339,11 +345,11 @@ $("#go").onclick = generate;
 // наших данных о менеджере и доверенности не хватает для встроенного документа
 function missingData() {
   if (!builtin()) return "";
-  const empty = keys => keys.some(k => !$("#" + k).value.trim());
+  const empty = keys => keys.some(k => !(manager()[k] || "").trim());
   const notes = [];
   if (empty(["manager_name"])) notes.push("Не указан ответственный менеджер.");
   if (!$("#signerbox").hidden && $("#signer").value === "rep" && empty(["nb_rep", "nb_proxy_number", "nb_proxy_date"]))
-    notes.push("Не заполнена доверенность представителя (блок «Наши реквизиты и менеджер»).");
+    notes.push("Не заполнена доверенность представителя (блок «Наши реквизиты и менеджеры»).");
   return notes.join(" ");
 }
 const showMissing = () => $("#proxywarn").textContent = missingData();
@@ -372,6 +378,7 @@ function choose(select, options) {
 function showTemplate() {
   const t = current(), own = !builtin(), kind = documentKind();
   $("#settings").hidden = own;
+  showManagerChoice();
   $("#act").hidden = !TABLES[tableName(kind)];
   $("#deltemplate").hidden = !t;
   drawTable(tableName(kind));
@@ -496,6 +503,7 @@ async function deleteTemplate() {
 $("#template").onchange = showTemplate;
 $("#family").onchange = () => showTemplates();
 $("#signer").onchange = showMissing;
+$("#manager").onchange = () => { localStorage.setItem("manager", manager().manager_name || ""); showMissing(); };
 $("#tfile").onchange = inspectTemplate;
 $("#tsave").onclick = saveTemplate;
 $("#deltemplate").onclick = deleteTemplate;
@@ -517,16 +525,58 @@ fetch("/api/types").then(r => r.json()).then(data => {
   loadTemplates();
 });
 
+let managers = [];
+// выбранный в списке; выбор запоминается в браузере
+const manager = () => managers[$("#manager").value] || {};
+
+function showManagerChoice() {
+  const select = $("#manager"), before = managers[select.value]?.manager_name ?? localStorage.getItem("manager");
+  const options = managers.map((m, i) => [m, i]).filter(([m]) => Object.values(m).some(v => v.trim()))
+    .map(([m, i]) => new Option(m.manager_name || `без имени (${i + 1})`, i));
+  select.replaceChildren(...options);
+  const same = options.find(o => managers[o.value].manager_name === before);
+  if (same) select.value = same.value;
+  $("#managerbox").hidden = !builtin() || options.length < 2;
+}
+
+function drawManagers() {
+  $("#managers").replaceChildren(...managers.map(m => {
+    const inputs = MANAGER.map(([key, title, type = "text"]) => {
+      const input = el("input", {type, value: m[key] || ""});
+      input.dataset.key = key;
+      input.onchange = () => { m[key] = input.value; saveSettings(); };
+      return el("label", {}, el("span", {textContent: title}), input);
+    });
+    const remove = el("button", {type: "button", textContent: "Удалить менеджера", onclick: () => {
+      if (Object.values(m).some(v => v.trim()) && !confirm(`Удалить менеджера «${m.manager_name || "без имени"}»?`)) return;
+      // тот, кто выбран, остаётся выбранным, хотя номера в списке сдвигаются
+      const chosen = manager();
+      managers.splice(managers.indexOf(m), 1);
+      $("#manager").replaceChildren();
+      if (chosen !== m) localStorage.setItem("manager", chosen.manager_name || "");
+      if (!managers.length) managers.push({});
+      drawManagers();
+      saveSettings();
+    }});
+    return el("div", {className: "grid manager"}, ...inputs, remove);
+  }));
+}
+
 // сохраняем только по изменению поля, чтобы пустая форма не затёрла файл
 async function saveSettings() {
-  const body = JSON.stringify(Object.fromEntries(SETTINGS.map(k => [k, $("#" + k).value])));
+  const body = JSON.stringify({...Object.fromEntries(SETTINGS.map(k => [k, $("#" + k).value])), managers});
   const r = await fetch("/api/settings", {method: "POST", headers: {...HEADERS, "Content-Type": "application/json"}, body});
   $("#saved").textContent = r.ok ? "Сохранено" : "Не удалось сохранить";
+  showManagerChoice();
   showMissing();
 }
 fetch("/api/settings").then(r => r.json()).then(s => {
   SETTINGS.forEach(k => { $("#" + k).value = s[k]; $("#" + k).onchange = saveSettings; });
-  $("#settings").open = !s.manager_name || !s.company_code;
+  managers = s.managers.length ? s.managers : [{}];
+  drawManagers();
+  showManagerChoice();
+  $("#addmanager").onclick = () => { managers.push({}); drawManagers(); };
+  $("#settings").open = !managers[0].manager_name || !s.company_code;
   if (Object.keys(TYPES).length) showMissing();
 });
 fetch("/api/status").then(r => r.json()).then(s => {

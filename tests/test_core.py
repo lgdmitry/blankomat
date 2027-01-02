@@ -14,12 +14,12 @@ from docx.enum.text import WD_COLOR_INDEX
 from PIL import Image
 
 import app
-from blankomat import custom
+from blankomat import custom, settings
 from blankomat.extract import extract
 from blankomat.fill import DEMO, DOCUMENTS, LOCAL, SIGNERS, TEMPLATES as TEMPLATE_DIR, FillError, fill, find_template
 from blankomat.fields import TYPES
 from blankomat.parse import find_registration, merge, parse
-from blankomat.settings import KEYS
+from blankomat.settings import COMPANY_KEYS, MANAGER_KEYS
 from blankomat.validate import iban_ok, rnokpp_ok
 from blankomat.words import amount_rent, amount_words, places_genitive
 from tools.lease_templates import (COSTS as COSTS_FILES, FILES as LEASE_FILES, MISC as MISC_FILES,
@@ -1024,7 +1024,23 @@ class Core(unittest.TestCase):
 
     def test_settings_example(self):
         example = Path(__file__).resolve().parent.parent / "settings.json.example"
-        self.assertEqual(list(json.loads(example.read_text(encoding="utf-8"))), KEYS)
+        data = json.loads(example.read_text(encoding="utf-8"))
+        self.assertEqual(list(data), COMPANY_KEYS + ["managers"])
+        self.assertEqual(list(data["managers"][0]), MANAGER_KEYS)
+
+    def test_settings_managers(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(settings, "PATH", Path(folder) / "s.json"):
+            self.assertEqual(settings.load()["managers"], [])
+            # старый файл с одним менеджером
+            settings.PATH.write_text('{"company_code": "1", "manager_name": "Тест Т.", "nb_rep": "Тест"}',
+                                     encoding="utf-8")
+            loaded = settings.load()
+            self.assertEqual(loaded["company_code"], "1")
+            self.assertEqual([(m["manager_name"], m["nb_rep"]) for m in loaded["managers"]], [("Тест Т.", "Тест")])
+            # пустая запись не сохраняется
+            loaded["managers"] += [{"manager_name": " Другий Д. "}, {"manager_name": ""}]
+            settings.save(loaded)
+            self.assertEqual([m["manager_name"] for m in settings.load()["managers"]], ["Тест Т.", "Другий Д."])
 
     def test_bad_price(self):
         with self.assertRaises(FillError):

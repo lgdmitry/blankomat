@@ -36,7 +36,7 @@ Data flows `extract` → `parse` → user review in the browser → `fill`.
   are extracted automatically. Add a field to `auto` only once it is verified on real samples.
 - `blankomat/custom.py`: user templates (yellow blanks + JSON mapping) in `templates_user/`,
   git-ignored. It deliberately does not use Jinja, so text from an uploaded file is never executed.
-- `blankomat/settings.py`: company requisites and manager data, stored in `settings.json`.
+- `blankomat/settings.py`: company requisites and the list of managers, stored in `settings.json`.
 - `app.py`: Flask server. `web/index.html`: the whole UI, no build.
 - `tools/prepare_templates.py`: converts the working templates (underscore blanks) into the files
   above; run it again after the originals change. `tools/prepare_template.py` did the same for the
@@ -50,8 +50,8 @@ The core package does not depend on Flask, so a hosted web version can reuse it.
   `settings.json`, requisites, people's names, or the real contract template and its text.
   This repository is public. Tests and docs use made-up values only;
   `test_templates_have_no_private_data` guards the templates.
-- A new settings key goes into `settings.KEYS`, `SETTINGS` in `web/index.html`,
-  `settings.json.example` and both templates.
+- A new settings key goes into `settings.COMPANY_KEYS` or `MANAGER_KEYS`, `SETTINGS` or `MANAGER`
+  in `web/index.html`, `settings.json.example` and both templates.
 - A wrong value is worse than an empty one. If a field is not reliably found, leave it blank and
   let the UI say so. IBAN and tax number (RNOKPP) have checksums, names and addresses do not.
 - The state registration date and number must come from the *first* registration record, never
