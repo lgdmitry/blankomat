@@ -12,7 +12,7 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 from blankomat import custom, settings
 from blankomat.extract import ExtractError, extract, find_tesseract
 from blankomat.fields import COMPANIES, LEASE_INPUTS, TYPES, template_fields
-from blankomat.fill import (FAMILIES, LEASE_FIELDS, PLACEMENTS, SIGNERS, FillError, fill,
+from blankomat.fill import (FAMILIES, LEASE_FIELDS, PLACEMENTS, SIGNERS, UNPLACED, FillError, fill,
                             find_template)
 from blankomat.parse import check, merge
 
@@ -57,7 +57,8 @@ def template_text(path):
 
 
 # поле формы может попадать в шаблон только производной от него фразой
-DERIVED = {"vat": ["vat", "vat_included", "vat_phrase"], "price_change": ["price_change", "territory_action"]}
+DERIVED = {"vat": ["vat", "vat_included", "vat_phrase", "vat_paid"],
+           "price_change": ["price_change", "territory_action"]}
 
 
 def builtin_documents(kind, family):
@@ -65,7 +66,7 @@ def builtin_documents(kind, family):
     result = {}
     for document, (label, _) in FAMILIES[family][1].items():
         lease = family != "placement"
-        places = list(PLACEMENTS) if lease and document == "contract" else [None]
+        places = list(PLACEMENTS) if document == "contract" and family not in UNPLACED else [None]
         paths = {(s, p): find_template(document, kind, s, family, p) for s in SIGNERS for p in places}
         found = [choice for choice, path in paths.items() if path]
         if not found:

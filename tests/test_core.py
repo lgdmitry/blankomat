@@ -21,11 +21,12 @@ from blankomat.fields import TYPES
 from blankomat.parse import find_registration, merge, parse
 from blankomat.settings import KEYS
 from blankomat.validate import iban_ok, rnokpp_ok
-from blankomat.words import amount_rent, amount_words
-from tools.lease_templates import (COSTS as COSTS_FILES, FILES as LEASE_FILES, SUBLEASE as SUBLEASE_FILES,
-                                   template_name)
+from blankomat.words import amount_rent, amount_words, places_genitive
+from tools.lease_templates import (COSTS as COSTS_FILES, FILES as LEASE_FILES, SERVICE as SERVICE_FILES,
+                                   SUBLEASE as SUBLEASE_FILES, template_name)
 from tools.prepare_costs import prepare_costs
 from tools.prepare_lease import prepare_lease
+from tools.prepare_service import prepare_service
 from tools.prepare_templates import identify, prepare, sort_files
 
 # Настоящие документы в проект не копируем: тест читает их из этой папки, если она есть.
@@ -207,7 +208,9 @@ class Prepared(unittest.TestCase):
         self.assertEqual(len(set(names)), 40)
         names = [template_name(f"Копия {name}.docx") for name in COSTS_FILES]
         self.assertEqual(len(set(names)), 24)
-        self.assertIsNone(template_name("Копия ДУ зміна вартості дог послуг з утримання обладнання УК ТОВ представник.docx"))
+        names = [template_name(f"{name}.docx") for name in SERVICE_FILES]
+        self.assertEqual(len(set(names)), 18)
+        self.assertIsNone(template_name("Дог сервітуту безоплатний.docx"))
 
     def test_unknown_files_are_skipped(self):
         convert, lease, skipped = sort_files([Path(name) for name in (
@@ -615,6 +618,111 @@ class Costs(unittest.TestCase):
         for path in sorted(TEMPLATE_DIR.glob("costs_*.docx")):
             with self.subTest(path.name):
                 document = re.match(r"costs_(\w+?)_osbb_", path.stem).group(1)
+                text = document_text(fill(dict(self.VALUES, document=document), path))
+                self.assertNotIn("{", text)
+                self.assertIn("7/26", text)
+                self.assertIn("Тест П.І.", text)
+
+
+class Service(unittest.TestCase):
+    VALUES = {"type": "tov", "family": "service", "contract_number": "7/26", "doc_number": "2", "city": "Харків",
+              "contract_date": "2026-03-05", "act_date": "2026-11-20", "vat": "з ПДВ",
+              "kp_name": "Приватне підприємство «Ромашка»", "kp_short_name": "ПП «Ромашка»",
+              "kp_edrpou": "00000000", "kp_address": "м. Тестів, вул. Лугова, 1",
+              "kp_iban": "UA213223130000026007233566001", "kp_signer_name": "Тест Петро Іванович",
+              "kp_signer_genitive": "директора Теста П.І.", "kp_tax_payer": "платником єдиного податку",
+              "rows": [{"place": "вул. Тестова, 1", "config": "МІНІ", "spot": "під’їзд 1", "price": "100"},
+                       {"place": "вул. Тестова, 2", "price": "200"}]}
+
+    def convert(self, name, build, **values):
+        doc = Document()
+        build(doc)
+        with tempfile.TemporaryDirectory() as folder:
+            source, target = Path(folder) / "in.docx", Path(folder) / "out.docx"
+            doc.save(source)
+            _, left = prepare_service(source, target, name)
+            document = re.match(r"service_(\w+?)_tov_", name).group(1)
+            data = fill(dict(self.VALUES, document=document, **values), target)
+        self.assertEqual(left, [])
+        text = document_text(data)
+        self.assertNotIn("{", text)
+        return text
+
+    def test_contract_and_monthly_form(self):
+        def build(doc):
+            for line in ("ДОГОВІР № ______", "ВИКОНАВЕЦЬ: Товариство з обмеженою відповідальністю “______”, в особі "
+                         "директора ______, що діє на підставі Статуту",
+                         "ЗАМОВНИК: нас, в особі представника ______, що діє на підставі Довіреності № 1/1-2020 від "
+                         "01.01.2020 року",
+                         "2.1. Виконавець є (зазначити платником якого саме податку є КА).",
+                         "ФОРМА ЩОМІСЯЧНОГО АКТА", "АКТ наданих послуг №_______ від “____”__________ 202_р.",
+                         "Договір: №______ від “___” ___________ 202_р.", "КІНЕЦЬ ФОРМИ ЩОМІСЯЧНОГО АКТА"):
+                doc.add_paragraph(line)
+            left, right = doc.add_table(rows=1, cols=2).rows[0].cells
+            left.text = "ТОВ «_______»"
+            for line in ("_____, м. ______, вул. _______, буд. ____ ЄДРПОУ ______", "р/р UA ______", "Директор",
+                         "______________"):
+                left.add_paragraph(line)
+            right.text = "Представник"
+            right.add_paragraph("______________")
+
+        text = self.convert("service_contract_tov_rep", build, nb_proxy_number="15", nb_proxy_date="2026-01-10",
+                            manager_name="Менеджер Марія Миколаївна")
+        for expected in ("ДОГОВІР № 7/26", "«Ромашка», в особі директора Теста П.І.",
+                         "Довіреності № 15 від 10.01.2026 року", "є платником єдиного податку.",
+                         "АКТ наданих послуг №_______ від “____”", "Договір: №7/26 від «05» березня 2026",
+                         "вул. Лугова, 1 ЄДРПОУ 00000000", "р/р UA213223130000026007233566001",
+                         "Директор\n______________ Тест П.І.", "______________ Менеджер М.М."):
+            self.assertIn(expected, text)
+        self.assertNotIn("01.01.2020", text)  # старая доверенность из оригинала
+
+    def test_places_and_total(self):
+        def build(doc):
+            table = doc.add_table(rows=2, cols=5)
+            table.rows[0].cells[0].text = "№ п/п"
+            table.rows[0].cells[4].text = "Плата (зі сплатою або без сплати ПДВ)"
+            doc.add_paragraph("2. Загальний розмір плати за послуги з утримання ___ (____) Місць складає ______    "
+                              "(_______) гривень ____ коп. без сплати або зі сплатою ПДВ.")
+
+        text = self.convert("service_act_start_tov_director", build)
+        for expected in ("Плата (зі сплатою ПДВ)", "вул. Тестова, 2", "200 грн.",
+                         "утримання 2 (двох) Місць складає 300 (триста) гривень 00 коп. зі сплатою ПДВ."):
+            self.assertIn(expected, text)
+
+    def test_month_after_the_pause(self):
+        def build(doc):
+            doc.add_paragraph("Починаючи з липня місяця і в подальшому, плата складає 3 500,00 грн (три тисячі), "
+                              "у томи числі ПДВ.")
+
+        text = self.convert("service_du_suspend_tov_director", build, resume_month="грудень 2026 року",
+                            place_amount="700")
+        self.assertIn("Починаючи з січня місяця", text)
+        self.assertIn("складає 700,00 грн (сімсот гривень 00 копійок), у тому числі ПДВ.", text)
+        self.assertIn("з __________ місяця", self.convert("service_du_suspend_tov_director", build))
+
+    def test_places_in_words(self):
+        for n, expected in ((1, "1 (одного) Місця"), (2, "2 (двох) Місць"), (11, "11 (одинадцяти) Місць"),
+                            (21, "21 (двадцяти одного) Місця"), (100, "100 (ста) Місць")):
+            self.assertEqual(places_genitive(n), expected)
+
+    def test_only_for_companies(self):
+        with tempfile.TemporaryDirectory() as folder:
+            doc = Document()
+            doc.add_paragraph("{{vat_paid}}")
+            for name in ("service_contract_tov_director", "service_contract_tov_edo", "service_act_start_tov_rep"):
+                doc.save(Path(folder) / f"{name}.docx")
+            with mock.patch("blankomat.fill.TEMPLATES", Path(folder)):
+                self.assertIsNone(find_template("contract", "fop", "director", "service"))
+                documents = app.builtin_documents("tov", "service")
+        self.assertEqual(documents["contract"]["placements"], {})
+        self.assertEqual(list(documents["contract"]["signers"]), ["director", "edo"])
+        self.assertEqual(list(documents["act_start"]["fields"]), ["vat"])
+
+    def test_local_templates(self):
+        """Настоящие шаблоны есть только на рабочей машине."""
+        for path in sorted(TEMPLATE_DIR.glob("service_*.docx")):
+            with self.subTest(path.name):
+                document = re.match(r"service_(\w+?)_tov_", path.stem).group(1)
                 text = document_text(fill(dict(self.VALUES, document=document), path))
                 self.assertNotIn("{", text)
                 self.assertIn("7/26", text)

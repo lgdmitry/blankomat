@@ -75,3 +75,21 @@ def amount_rent(amount):
     digits = f"{hryvni:,}".replace(",", " ")
     noun = plural(hryvni, UNITS[0][0])
     return f"{digits} ({integer_words(hryvni, female=True)}) {noun} {kopiiky:02d} коп."
+
+
+GENITIVE_ONES = ["", "одного", "двох", "трьох", "чотирьох", "п'яти", "шести", "семи", "восьми", "дев'яти",
+                 "десяти", "одинадцяти", "дванадцяти", "тринадцяти", "чотирнадцяти", "п'ятнадцяти",
+                 "шістнадцяти", "сімнадцяти", "вісімнадцяти", "дев'ятнадцяти"]
+GENITIVE_TENS = ["", "", "двадцяти", "тридцяти", "сорока", "п'ятдесяти", "шістдесяти", "сімдесяти",
+                 "вісімдесяти", "дев'яноста"]
+GENITIVE_HUNDREDS = ["", "ста", "двохсот", "трьохсот", "чотирьохсот", "п'ятисот", "шестисот", "семисот",
+                     "восьмисот", "дев'ятисот"]
+
+
+def places_genitive(n):
+    """«з утримання 2 (двох) Місць»; n от 1 до 999."""
+    rest = n % 100
+    words = [GENITIVE_HUNDREDS[n // 100]]
+    words += [GENITIVE_TENS[rest // 10], GENITIVE_ONES[rest % 10]] if rest >= 20 else [GENITIVE_ONES[rest]]
+    noun = "Місця" if n % 10 == 1 and rest != 11 else "Місць"
+    return f"{n} ({' '.join(filter(None, words))}) {noun}"

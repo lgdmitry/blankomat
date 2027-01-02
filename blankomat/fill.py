@@ -10,13 +10,15 @@ from docxtpl import DocxTemplate
 from .fields import COMPANIES, TYPES
 from .parse import short_name
 from .settings import KEYS as SETTING_KEYS
-from .words import amount_full, amount_rent, integer_words, split_amount
+from .words import amount_full, amount_rent, integer_words, places_genitive, split_amount
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates_docx"
 DEMO = TEMPLATES / "demo.docx"
 LOCAL = TEMPLATES / "fop_poshtomat.docx"  # настоящий договор, в репозиторий не входит
 MONTHS = ["січня", "лютого", "березня", "квітня", "травня", "червня", "липня",
           "серпня", "вересня", "жовтня", "листопада", "грудня"]
+MONTH_NAMES = ["січень", "лютий", "березень", "квітень", "травень", "червень", "липень",
+               "серпень", "вересень", "жовтень", "листопад", "грудень"]
 
 # виды документов и что писать в имени готового файла
 DOCUMENTS = {
@@ -64,9 +66,21 @@ COSTS_DOCUMENTS = {
     "du_suspend": SUBLEASE_DOCUMENTS["du_suspend"],
     "du_suspend_prior": ("ДУ: призупинення (відносини до укладення угоди)", "ДУ призупинення"),
 }
+# содержание мест размещения: мы «Замовник», платим управляющей компании
+SERVICE_DOCUMENTS = {
+    "contract": ("Договір про послуги з утримання", "Договір утримання"),
+    "act_start": ("Акт-опис місць розміщення", "Акт-опис"),
+    "act_end": ("Акт про завершення надання послуг", "Акт завершення"),
+    "act_keys": COSTS_DOCUMENTS["act_keys"],
+    "du_keys": COSTS_DOCUMENTS["du_keys"],
+    "du_price": ("ДУ: зміна плати за утримання", "ДУ зміна плати"),
+    "du_holiday": COSTS_DOCUMENTS["du_holiday"],
+    "du_stop": LEASE_DOCUMENTS["du_stop"],
+    "du_suspend": SUBLEASE_DOCUMENTS["du_suspend"],
+}
 # какие поля из fields.LEASE_INPUTS спрашивать для документа
 LEASE_FIELDS = {
-    "contract": ["premises_basis", "kp_tax_status", "kp_accountant_name", "kp_accountant_phone"],
+    "contract": ["premises_basis", "kp_tax_status", "kp_tax_payer", "kp_accountant_name", "kp_accountant_phone"],
     "act_accept": ["vat"],
     "act_start": ["vat"],
     "act_keys": ["vat"],
@@ -76,8 +90,8 @@ LEASE_FIELDS = {
     "act_death": ["death_certificate"],
     "du_stop": ["last_day", "kp_bank"],
     "du_price": ["vat", "price_change", "kp_bank"],
-    "du_holiday": ["holiday_from", "holiday_to", "vat", "kp_bank"],
-    "du_suspend": ["suspend_from", "suspend_to", "resume_month", "resume_amount", "vat", "kp_bank"],
+    "du_holiday": ["act_ref", "holiday_from", "holiday_to", "vat", "kp_bank"],
+    "du_suspend": ["suspend_from", "suspend_to", "resume_month", "resume_amount", "place_amount", "vat", "kp_bank"],
     "du_prolong": ["prolong_to", "prolong_clause", "prolong_count"],
 }
 LEASE_FIELDS["du_suspend_prior"] = LEASE_FIELDS["du_suspend"]
@@ -86,7 +100,9 @@ FAMILIES = {
     "lease": ("Оренда місця під поштомат (платимо ми)", LEASE_DOCUMENTS),
     "sublease": ("Суборенда місця під поштомат (платимо ми)", SUBLEASE_DOCUMENTS),
     "costs": ("Участь у витратах на утримання будинку (платимо ми)", COSTS_DOCUMENTS),
+    "service": ("Утримання місць розміщення (платимо ми)", SERVICE_DOCUMENTS),
 }
+UNPLACED = ("placement", "service")  # договор не делится на уличный и внутренний
 PLACEMENTS = {"outdoor": "вуличний", "indoor": "внутрішній", "network": "мережа"}
 SIGNERS = {"director": "директор", "edo": "директор (ЕДО)", "rep": "представник за довіреністю"}
 
@@ -109,6 +125,8 @@ BLANKS = {
     "grace_month_2": "__________ 202_ р.", "grace_month_3": "__________ 202_ р.",
     # субаренда, см. docs/sublease.md
     "resume_month": "__________ 202_ року", "prolong_clause": "___", "prolong_count": "__ (__________)",
+    # содержание мест, см. docs/service.md
+    "kp_tax_payer": "______________", "act_ref": "_____",
 }
 # у ОСББ свои названия и должность подписанта
 OSBB_BLANKS = {
@@ -188,13 +206,16 @@ def find_template(document, kind, signer="director", family="placement", placeme
     """
     if family not in FAMILIES or document not in FAMILIES[family][1] or signer not in SIGNERS or kind not in TYPES:
         return None
-    # участие в расходах только с ОСББ, и только там директор подписывает двумя способами
-    if (kind == "osbb") != (family == "costs") or (signer == "edo" and family != "costs"):
+    # участие в расходах только с ОСББ, содержание только с юрлицом
+    if (kind == "osbb") != (family == "costs") or (family == "service" and kind != "tov"):
+        return None
+    if signer == "edo" and family not in ("costs", "service"):  # отдельный договор директора для ЕДО
         return None
     if family != "placement":
-        if document == "contract" and (placement not in PLACEMENTS or (placement, family) == ("network", "lease")):
+        placed = document == "contract" and family not in UNPLACED
+        if placed and (placement not in PLACEMENTS or (placement, family) == ("network", "lease")):
             return None
-        parts = (family, document, kind, placement if document == "contract" else None, signer)
+        parts = (family, document, kind, placement if placed else None, signer)
         path = TEMPLATES / f"{'_'.join(filter(None, parts))}.docx"
         if path.exists():
             return path
@@ -269,9 +290,14 @@ def fill(values, template=None):
         context[key] = long_date(values.get(key))
     for key in ("suspend_from", "suspend_to"):
         context[key] = plain_date(values.get(key))
-    amount = str(values.get("resume_amount", "")).strip()
-    context["resume_amount"] = (amount_full(number(amount, "Плата після паузи")) if amount
-                                else "_____ грн (______________________________)")
+    for key, what in (("resume_amount", "Плата після паузи"), ("place_amount", "Плата за одне місце")):
+        amount = str(values.get(key, "")).strip()
+        context[key] = amount_full(number(amount, what)) if amount else "_____ грн (______________________________)"
+    # «починаючи з липня»: месяц после первого оплачиваемого
+    first = (context["resume_month"].split() or [""])[0].lower()
+    context["month_after"] = MONTHS[(MONTH_NAMES.index(first) + 1) % 12] if first in MONTH_NAMES else "__________"
+    context["vat_paid"] = {"з ПДВ": "зі сплатою ПДВ", "без ПДВ": "без сплати ПДВ"}.get(
+        context["vat"], "зі сплатою або без сплати ПДВ")
     context["vat_included"] = {"з ПДВ": "у тому числі ПДВ", "без ПДВ": "без ПДВ"}.get(context["vat"], context["vat"])
     context["vat_phrase"] = {"з ПДВ": "з урахуванням та сплатою ПДВ", "без ПДВ": "без урахування та сплати ПДВ"}.get(
         context["vat"], "з урахуванням та сплатою або без урахування та сплати ПДВ")
@@ -283,6 +309,8 @@ def fill(values, template=None):
     context["contract_date_digits"] = date_digits(base) if base else "__.__.20__"
     context["paper"] = values.get("signing") == "paper"
     context["rows"], total = table_rows(values.get("rows") or [])
+    places = sum(1 for row in values.get("rows") or [] if any(str(v).strip() for v in row.values()))
+    context["places"] = places_genitive(places) if 0 < places < 1000 else "___ (______) Місць"
     context["total"] = amount_full(total) if total is not None else "_____ (___________________________________)"
     context["rent"] = (amount_rent(total) if total is not None
                        else "_____ (___________________________________) гривень __ коп.")
