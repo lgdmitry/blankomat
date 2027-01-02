@@ -2,7 +2,7 @@
 
 Запуск:  python tools/prepare_templates.py ~/Documents/scans/templates
 
-Вид документа определяется по имени файла: аренда и субаренда по таблицам из lease_templates.py,
+Вид документа определяется по имени файла: аренда, субаренда и участие в расходах по таблицам из lease_templates.py,
 договоры «нам платять» по словам в имени. Остальные файлы пропускаются и перечисляются.
 Результат кладётся в templates_docx/ и в git не попадает. После изменения исходных шаблонов запустите скрипт заново.
 """
@@ -352,7 +352,8 @@ def prepare(src, dst, name):
 
 
 def main(folder):
-    from tools.prepare_lease import prepare_lease  # он сам берёт отсюда помощников
+    from tools.prepare_costs import prepare_costs  # они сами берут отсюда помощников
+    from tools.prepare_lease import prepare_lease
 
     files, lease, skipped = sort_files(sorted(Path(folder).glob("*.docx")))
     if not files and not lease:
@@ -363,7 +364,8 @@ def main(folder):
             found.setdefault(key, value)
         print(f"{name}.docx  <-  {path.name}")
     for name, path in lease.items():
-        company, left = prepare_lease(path, TEMPLATES / f"{name}.docx", name)
+        convert = prepare_costs if name.startswith("costs_") else prepare_lease
+        company, left = convert(path, TEMPLATES / f"{name}.docx", name)
         for key, value in company.items():
             found.setdefault(key, value)
         print(f"{name}.docx  <-  {path.name}")

@@ -7,10 +7,10 @@ from pathlib import Path
 
 from docxtpl import DocxTemplate
 
-from .fields import TYPES
+from .fields import COMPANIES, TYPES
 from .parse import short_name
 from .settings import KEYS as SETTING_KEYS
-from .words import amount_full, amount_rent, integer_words
+from .words import amount_full, amount_rent, integer_words, split_amount
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates_docx"
 DEMO = TEMPLATES / "demo.docx"
@@ -50,26 +50,45 @@ SUBLEASE_DOCUMENTS = {
     "du_suspend": ("ДУ: призупинення оплати та нова плата", "ДУ призупинення"),
     "du_prolong": LEASE_DOCUMENTS["du_prolong"],
 }
+# участие в расходах дома: мы «Оператор», платим ОСББ или ЖБК
+COSTS_DOCUMENTS = {
+    "contract": ("Договір участі у витратах", "Договір участі"),
+    "act_start": ("Акт введення в експлуатацію", "Акт введення"),
+    "act_end": ("Акт про завершення експлуатації", "Акт завершення"),
+    "act_keys": ("Акт приймання-передачі ключів", "Акт ключів"),
+    "du_keys": ("ДУ: ключі", "ДУ ключі"),
+    "du_price": ("ДУ: зміна розміру відшкодування", "ДУ зміна відшкодування"),
+    "du_territory": ("ДУ: зміна кількості територій", "ДУ території"),
+    "du_holiday": ("ДУ: канікули (тимчасова плата)", "ДУ канікули"),
+    "du_stop": LEASE_DOCUMENTS["du_stop"],
+    "du_suspend": SUBLEASE_DOCUMENTS["du_suspend"],
+    "du_suspend_prior": ("ДУ: призупинення (відносини до укладення угоди)", "ДУ призупинення"),
+}
 # какие поля из fields.LEASE_INPUTS спрашивать для документа
 LEASE_FIELDS = {
     "contract": ["premises_basis", "kp_tax_status", "kp_accountant_name", "kp_accountant_phone"],
     "act_accept": ["vat"],
+    "act_start": ["vat"],
+    "act_keys": ["vat"],
+    "du_territory": ["vat", "price_change"],
     "act_network": ["vat"],
     "act_grace": ["grace_month_1", "grace_month_2", "grace_month_3", "vat"],
     "act_death": ["death_certificate"],
-    "du_stop": ["kp_bank"],
+    "du_stop": ["last_day", "kp_bank"],
     "du_price": ["vat", "price_change", "kp_bank"],
     "du_holiday": ["holiday_from", "holiday_to", "vat", "kp_bank"],
     "du_suspend": ["suspend_from", "suspend_to", "resume_month", "resume_amount", "vat", "kp_bank"],
     "du_prolong": ["prolong_to", "prolong_clause", "prolong_count"],
 }
+LEASE_FIELDS["du_suspend_prior"] = LEASE_FIELDS["du_suspend"]
 FAMILIES = {
     "placement": ("Розміщення поштоматів (нам платять)", DOCUMENTS),
     "lease": ("Оренда місця під поштомат (платимо ми)", LEASE_DOCUMENTS),
     "sublease": ("Суборенда місця під поштомат (платимо ми)", SUBLEASE_DOCUMENTS),
+    "costs": ("Участь у витратах на утримання будинку (платимо ми)", COSTS_DOCUMENTS),
 }
 PLACEMENTS = {"outdoor": "вуличний", "indoor": "внутрішній", "network": "мережа"}
-SIGNERS = {"director": "директор", "rep": "представник за довіреністю"}
+SIGNERS = {"director": "директор", "edo": "директор (ЕДО)", "rep": "представник за довіреністю"}
 
 # что подставить, если поле пустое: прочерк, чтобы дописать от руки
 BLANKS = {
@@ -90,6 +109,12 @@ BLANKS = {
     "grace_month_2": "__________ 202_ р.", "grace_month_3": "__________ 202_ р.",
     # субаренда, см. docs/sublease.md
     "resume_month": "__________ 202_ року", "prolong_clause": "___", "prolong_count": "__ (__________)",
+}
+# у ОСББ свои названия и должность подписанта
+OSBB_BLANKS = {
+    "kp_name": "Об’єднання співвласників багатоквартирного будинку «________________»",
+    "kp_short_name": "ОСББ «________________»", "kp_signer_position": "Голова правління",
+    "kp_signer_genitive": "голови правління ____________________",
 }
 BLANKS = {**{key: "______________" for key in SETTING_KEYS}, **BLANKS}
 
@@ -130,7 +155,8 @@ def table_rows(rows):
     out, total, priced = [], Decimal(0), False
     rows = [r for r in rows if any(str(v).strip() for v in r.values())]
     for n, row in enumerate(rows or [{}], 1):
-        keys = ("config", "qty", "state", "place", "price", "area", "spot", "basis", "term")
+        keys = ("config", "qty", "state", "place", "price", "area", "spot", "basis", "term",
+                "key", "key_qty", "key_cost")
         item = {k: str(row.get(k, "")).strip() for k in keys}
         if item["price"]:
             qty = number(item["qty"] or 1, f"Строка {n}, количество")
@@ -158,9 +184,12 @@ def total_area(rows):
 def find_template(document, kind, signer="director", family="placement", placement=None):
     """-> путь к встроенному шаблону или None.
 
-    Приложения «нам платять» общие для всех типов КА и подписантов, у аренды свои на каждого.
+    Приложения «нам платять» общие для всех типов КА и подписантов, у остальных свои на каждого.
     """
     if family not in FAMILIES or document not in FAMILIES[family][1] or signer not in SIGNERS or kind not in TYPES:
+        return None
+    # участие в расходах только с ОСББ, и только там директор подписывает двумя способами
+    if (kind == "osbb") != (family == "costs") or (signer == "edo" and family != "costs"):
         return None
     if family != "placement":
         if document == "contract" and (placement not in PLACEMENTS or (placement, family) == ("network", "lease")):
@@ -213,12 +242,13 @@ def fill(values, template=None):
     context = {key: str(values.get(key, "")).strip() for key in BLANKS}
     kind = values.get("type") or "fop"
     document = values.get("document") or "contract"
-    signatory = str(values.get("kp_signer_name", "")).strip() if kind == "tov" else context["kp_name"]
+    signatory = str(values.get("kp_signer_name", "")).strip() if kind in COMPANIES else context["kp_name"]
     context["kp_short"] = short_name(signatory) if signatory else ""
     vat = str(values.get("kp_vat", "")).strip()
     tax = ", ".join(filter(None, [f"ІПН № {vat}" if vat else "", context["kp_tax"]]))
     passport_by = " ".join(str(values.get(k, "")).strip() for k in ("kp_passport_issuer", "kp_passport_date"))
-    context = {key: value or BLANKS.get(key, "____________") for key, value in context.items()}
+    blanks = {**BLANKS, **(OSBB_BLANKS if kind == "osbb" else {})}
+    context = {key: value or blanks.get(key, "____________") for key, value in context.items()}
     if kind == "tov" and not str(values.get("kp_name", "")).strip():
         context["kp_name"] = "Товариство з обмеженою відповідальністю «________________»"
     context["kp_tax_line"] = tax or BLANKS["kp_tax"]
@@ -235,7 +265,7 @@ def fill(values, template=None):
     # у приложения своя дата: дату договора вместо неё подставлять нельзя
     context["act_date"] = long_date(values.get("act_date")
                                     or (values.get("contract_date") if document == "contract" else None))
-    for key in ("end_date", "holiday_from", "holiday_to", "prolong_to"):
+    for key in ("end_date", "holiday_from", "holiday_to", "prolong_to", "last_day"):
         context[key] = long_date(values.get(key))
     for key in ("suspend_from", "suspend_to"):
         context[key] = plain_date(values.get(key))
@@ -243,6 +273,10 @@ def fill(values, template=None):
     context["resume_amount"] = (amount_full(number(amount, "Плата після паузи")) if amount
                                 else "_____ грн (______________________________)")
     context["vat_included"] = {"з ПДВ": "у тому числі ПДВ", "без ПДВ": "без ПДВ"}.get(context["vat"], context["vat"])
+    context["vat_phrase"] = {"з ПДВ": "з урахуванням та сплатою ПДВ", "без ПДВ": "без урахування та сплати ПДВ"}.get(
+        context["vat"], "з урахуванням та сплатою або без урахування та сплати ПДВ")
+    context["territory_action"] = {"збільшити": "включити у таблицю", "зменшити": "виключити з таблиці"}.get(
+        context["price_change"], "включити/виключити у таблицю/з таблиці")
     manager = str(values.get("manager_name", "")).strip()
     context["manager_short"] = short_name(manager) if manager else "____________"
     base = str(values.get("contract_date") or "")
@@ -254,6 +288,8 @@ def fill(values, template=None):
                        else "_____ (___________________________________) гривень __ коп.")
 
     context["total_area"] = total_area(context["rows"])
+    hryvni, kopiiky = split_amount(total) if total is not None else ("______", "__")
+    context["total_short"] = f"{hryvni} грн. {kopiiky:0>2} коп."
 
     context.update(party_2(context, kind))
 

@@ -124,10 +124,14 @@ const documentKind = () => builtin() ? $("#template").value.slice(8) : "";
 const familyDocuments = () => TYPES[$("#type").value].families[$("#family").value]?.documents || {};
 const leased = () => $("#family").value !== "placement";  // аренда и субаренда
 // у аренды таблица есть не в каждом документе, это видно по самому шаблону
-const tableName = kind => kind && (!leased() ? kind : familyDocuments()[kind]?.table ? "lease_" + kind : "");
+const tableName = kind => kind && (!leased() ? kind : !familyDocuments()[kind]?.table ? ""
+  : ($("#family").value === "costs" ? "costs_" : "lease_") + kind);
 const PREMISES = [["place", "Адреса приміщення"], ["area", "Площа, м2"]];
 const RENT = [...PREMISES, ["config", "Найменування обладнання"], ["spot", "Розташування у приміщенні"],
   ["price", "Плата в місяць, грн"]];
+const TERRITORIES = [["place", "Територія (адреса, під'їзд)"], ["config", "Найменування обладнання"],
+  ["spot", "Місце розташування"]];
+const COSTS = [...TERRITORIES, ["price", "Відшкодування в місяць, грн"]];
 const TABLES = {
   contract: {title: "3. Таблица акта", columns: [["config", "Конфігурація (тип, №, RAL, комірки)"], ["qty", "Кількість"],
     ["state", "Стан"], ["place", "Місце розміщення"], ["price", "Плата за 1 шт., грн/міс"]]},
@@ -143,6 +147,13 @@ const TABLES = {
   lease_du_price: {title: "3. Помещения и новая плата", columns: RENT},
   lease_act_return: {title: "3. Возвращаемые помещения", columns: PREMISES},
   lease_act_death: {title: "3. Возвращаемые помещения", columns: PREMISES},
+  costs_act_start: {title: "3. Территории", columns: COSTS},
+  costs_du_price: {title: "3. Территории и новая сумма", columns: COSTS},
+  costs_du_territory: {title: "3. Добавляемые или исключаемые территории", columns: COSTS},
+  costs_du_holiday: {title: "3. Территории и временная сумма", columns: COSTS},
+  costs_act_end: {title: "3. Оборудование, эксплуатация которого завершается", columns: TERRITORIES},
+  costs_act_keys: {title: "3. Передаваемые ключи", columns: [["place", "Територія (адреса, під'їзд)"],
+    ["key", "Ключ (назва, номер)"], ["key_qty", "Кількість, шт."], ["key_cost", "Загальна вартість, грн"]]},
 };
 const SETTINGS = ["company_director", "company_address", "company_code", "company_iban", "company_vat",
   "company_email", "company_phone", "manager_name", "manager_phone", "nb_rep", "nb_proxy_number", "nb_proxy_date"];
@@ -238,7 +249,7 @@ function addRow(values = {}) {
 
 // введённое в таблице не теряется при переключении; у документов аренды помещения общие
 const savedRows = {};
-const store = kind => kind.startsWith("lease_") ? "lease" : kind;
+const store = kind => kind.match(/^(lease|costs)_/)?.[1] || kind;
 let tableKind = "";
 function drawTable(kind) {
   const table = TABLES[kind];

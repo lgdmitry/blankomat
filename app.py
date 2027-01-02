@@ -11,7 +11,7 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 from blankomat import custom, settings
 from blankomat.extract import ExtractError, extract, find_tesseract
-from blankomat.fields import LEASE_INPUTS, TYPES, template_fields
+from blankomat.fields import COMPANIES, LEASE_INPUTS, TYPES, template_fields
 from blankomat.fill import (FAMILIES, LEASE_FIELDS, PLACEMENTS, SIGNERS, FillError, fill,
                             find_template)
 from blankomat.parse import check, merge
@@ -56,6 +56,10 @@ def template_text(path):
         return z.read("word/document.xml").decode("utf-8")
 
 
+# поле формы может попадать в шаблон только производной от него фразой
+DERIVED = {"vat": ["vat", "vat_included", "vat_phrase"], "price_change": ["price_change", "territory_action"]}
+
+
 def builtin_documents(kind, family):
     """Встроенные документы, для которых на этом компьютере есть шаблоны."""
     result = {}
@@ -71,12 +75,14 @@ def builtin_documents(kind, family):
         used = "".join(template_text(paths[choice]) for choice in found) if lease else ""
         # у приложений «нам платять» подписант не выбирается
         signers = {s: n for s, n in SIGNERS.items() if any(s == f for f, _ in found)}
+        if "edo" in signers:
+            signers["director"] = "директор (на папері)"
         result[document] = {
             "label": label,
             "signers": signers if lease or document == "contract" else {},
             "placements": {p: n for p, n in PLACEMENTS.items() if any(p == f for _, f in found)},
             "fields": {k: LEASE_INPUTS[k] for k in LEASE_FIELDS.get(document, [])
-                       if "{{%s}}" % ("vat_included" if (document, k) == ("du_suspend", "vat") else k) in used},
+                       if any("{{%s}}" % name in used for name in DERIVED.get(k, [k]))},
             "table": "for r in rows" in used,
         }
     return result
@@ -163,7 +169,7 @@ def api_generate():
         data = fill(values)
         prefix = FAMILIES[values.get("family") or "placement"][1][values.get("document") or "contract"][1]
     who = (values.get("kp_short_name") or values.get("kp_name") or "КА").strip()
-    if meta["type"] != "tov":
+    if meta["type"] not in COMPANIES:
         who = who.split()[0]  # у людей в имени файла только фамилия
     name = f"{prefix}_{values.get('contract_number') or 'без номера'}_{who[:60]}.docx"
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "-", name)

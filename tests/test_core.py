@@ -22,7 +22,9 @@ from blankomat.parse import find_registration, merge, parse
 from blankomat.settings import KEYS
 from blankomat.validate import iban_ok, rnokpp_ok
 from blankomat.words import amount_rent, amount_words
-from tools.lease_templates import FILES as LEASE_FILES, SUBLEASE as SUBLEASE_FILES, template_name
+from tools.lease_templates import (COSTS as COSTS_FILES, FILES as LEASE_FILES, SUBLEASE as SUBLEASE_FILES,
+                                   template_name)
+from tools.prepare_costs import prepare_costs
 from tools.prepare_lease import prepare_lease
 from tools.prepare_templates import identify, prepare, sort_files
 
@@ -203,6 +205,8 @@ class Prepared(unittest.TestCase):
                          "sublease_contract_fiz_indoor_rep")
         names = [template_name(f"{name}.docx") for name in SUBLEASE_FILES]
         self.assertEqual(len(set(names)), 40)
+        names = [template_name(f"Копия {name}.docx") for name in COSTS_FILES]
+        self.assertEqual(len(set(names)), 24)
         self.assertIsNone(template_name("Копия ДУ зміна вартості дог послуг з утримання обладнання УК ТОВ представник.docx"))
 
     def test_unknown_files_are_skipped(self):
@@ -342,7 +346,7 @@ class Lease(unittest.TestCase):
             shutil.copy(TEMPLATE_DIR / "demo_lease.docx", folder)
             with mock.patch("blankomat.fill.TEMPLATES", Path(folder)):
                 self.assertEqual(list(app.builtin_documents("fiz", "lease")), ["contract"])
-                for kind in TYPES:
+                for kind in ("fop", "fiz", "tov"):  # с ОСББ аренды не бывает
                     text = document_text(fill(dict(self.VALUES, type=kind, family="lease", placement="indoor")))
                     self.assertIn("ОРЕНДИ №7/26", text)
                     self.assertNotIn("{", text)
@@ -518,6 +522,103 @@ class Lease(unittest.TestCase):
                 text = document_text(fill(dict(self.VALUES, document=document, type=kind), path))
                 self.assertNotIn("{", text)
                 self.assertIn("7/26", text)
+
+
+class Costs(unittest.TestCase):
+    VALUES = {"type": "osbb", "family": "costs", "contract_number": "7/26", "doc_number": "2", "city": "Харків",
+              "contract_date": "2026-03-05", "act_date": "2026-11-20", "vat": "з ПДВ",
+              "kp_name": "Об’єднання співвласників багатоквартирного будинку «Ромашка»",
+              "kp_short_name": "ОСББ «Ромашка»", "kp_edrpou": "00000000", "kp_address": "м. Тестів, вул. Лугова, 1",
+              "kp_iban": "UA213223130000026007233566001", "kp_signer_position": "Голова правління",
+              "kp_signer_name": "Тест Петро Іванович", "kp_signer_genitive": "голови правління Теста П.І.",
+              "kp_tax_status": "має статус неприбуткової організації",
+              "rows": [{"place": "вул. Тестова, 1", "config": "МІНІ", "spot": "під’їзд 1", "price": "100"},
+                       {"place": "вул. Тестова, 2", "price": "50,5"}]}
+
+    def convert(self, name, build, **values):
+        doc = Document()
+        build(doc)
+        with tempfile.TemporaryDirectory() as folder:
+            source, target = Path(folder) / "in.docx", Path(folder) / "out.docx"
+            doc.save(source)
+            _, left = prepare_costs(source, target, name)
+            document = re.match(r"costs_(\w+?)_osbb_", name).group(1)
+            data = fill(dict(self.VALUES, document=document, **values), target)
+        self.assertEqual(left, [])
+        text = document_text(data)
+        self.assertNotIn("{", text)
+        return text
+
+    def test_contract_parties(self):
+        def build(doc):
+            for line in ("Договір № ____", "м. _______\t\t«___» _______ 202_ р.",
+                         "Товариство з обмеженою відповідальністю, (надалі – Оператор) в особі представника ____, що "
+                         "діє на підставі Довіреності № ____ від ________ року, та",
+                         "Об’єднання співвласників багатоквартирного будинку \"______\", (надалі - Установа) "
+                         "в особі ________ ______, що діє на підставі статуту",
+                         "7.2. Установа має статус вказати платником яких податків є Установа",
+                         "Установа:", "ОСББ «________»", "ЄДРПОУ: ______", "р/р: _______", "Голова Правління",
+                         "___________ /______/"):
+                doc.add_paragraph(line)
+
+        text = self.convert("costs_contract_osbb_indoor_rep", build, nb_proxy_number="15",
+                            nb_proxy_date="2026-01-10")
+        for expected in ("Договір № 7/26", "м. Харків", "«05» березня 2026 р.", "Довіреності № 15 від 10.01.2026 року",
+                         "будинку «Ромашка», (надалі - Установа) в особі голови правління Теста П.І., що діє",
+                         "Установа має статус неприбуткової організації.", "ОСББ «Ромашка»", "ЄДРПОУ: 00000000",
+                         "р/р: UA213223130000026007233566001", "______________ /Тест П.І./"):
+            self.assertIn(expected, text)
+
+    def test_territories_and_total(self):
+        def build(doc):
+            doc.add_paragraph("Сторони дійшли згоди змінити (збільшити/зменшити ) кількість Територій та "
+                              "включити/виключити у таблицю/з таблиці наступну інформацію:")
+            table = doc.add_table(rows=2, cols=5)
+            table.rows[0].cells[0].text = "№ п/п"
+            doc.add_paragraph("«3. Загальний щомісячний розмір відшкодування витрат складає: ______ грн. ___ коп. "
+                              "з урахуванням та сплатою або без урахування та сплати ПДВ.»")
+
+        text = self.convert("costs_du_territory_osbb_director", build, price_change="зменшити", vat="без ПДВ")
+        for expected in ("згоди зменшити кількість", "та виключити з таблиці наступну", "вул. Тестова, 2",
+                         "50,5 грн.", "складає: 150 грн. 50 коп. без урахування та сплати ПДВ."):
+            self.assertIn(expected, text)
+
+    def test_stop_keeps_the_last_day_separate(self):
+        def build(doc):
+            doc.add_paragraph("Сторони дійшли згоди з «___» _______ 202_ року припинити дію Договору. Останнім "
+                              "днем строку дії Договору є «___» _______ 202_ року.")
+
+        text = self.convert("costs_du_stop_osbb_director", build, end_date="2027-03-07", last_day="2027-03-05")
+        self.assertIn("з «07» березня 2027 року припинити", text)
+        self.assertIn("є «05» березня 2027 року", text)
+
+    def test_only_for_osbb(self):
+        with tempfile.TemporaryDirectory() as folder:
+            doc = Document()
+            doc.add_paragraph("{{territory_action}} {{vat_phrase}}")
+            for name in ("costs_du_territory_osbb_director", "costs_contract_osbb_outdoor_edo",
+                         "costs_contract_osbb_outdoor_director", "du_stop", "lease_du_stop_fop_director"):
+                doc.save(Path(folder) / f"{name}.docx")
+            with mock.patch("blankomat.fill.TEMPLATES", Path(folder)):
+                self.assertIsNone(find_template("du_stop", "osbb", "director"))
+                self.assertIsNone(find_template("du_stop", "osbb", "director", "lease"))
+                self.assertIsNone(find_template("du_stop", "fop", "edo"))
+                self.assertIsNone(find_template("du_territory", "fop", "director", "costs"))
+                documents = app.builtin_documents("osbb", "costs")
+        self.assertEqual(list(documents["du_territory"]["fields"]), ["vat", "price_change"])
+        self.assertEqual(documents["contract"]["signers"],
+                         {"director": "директор (на папері)", "edo": "директор (ЕДО)"})
+        self.assertEqual(documents["du_territory"]["signers"], {"director": "директор"})
+
+    def test_local_templates(self):
+        """Настоящие шаблоны есть только на рабочей машине."""
+        for path in sorted(TEMPLATE_DIR.glob("costs_*.docx")):
+            with self.subTest(path.name):
+                document = re.match(r"costs_(\w+?)_osbb_", path.stem).group(1)
+                text = document_text(fill(dict(self.VALUES, document=document), path))
+                self.assertNotIn("{", text)
+                self.assertIn("7/26", text)
+                self.assertIn("Тест П.І.", text)
 
 
 class Core(unittest.TestCase):
