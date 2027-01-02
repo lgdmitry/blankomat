@@ -125,7 +125,7 @@ const familyDocuments = () => TYPES[$("#type").value].families[$("#family").valu
 const leased = () => $("#family").value !== "placement";  // аренда и субаренда
 // у аренды таблица есть не в каждом документе, это видно по самому шаблону
 const tableName = kind => kind && (!leased() ? kind : !familyDocuments()[kind]?.table ? ""
-  : ({costs: "costs_", service: "service_"}[$("#family").value] || "lease_") + kind);
+  : ({costs: "costs_", service: "service_", servitude: "servitude_"}[$("#family").value] || "lease_") + kind);
 const PREMISES = [["place", "Адреса приміщення"], ["area", "Площа, м2"]];
 const RENT = [...PREMISES, ["config", "Найменування обладнання"], ["spot", "Розташування у приміщенні"],
   ["price", "Плата в місяць, грн"]];
@@ -149,6 +149,10 @@ const TABLES = {
   lease_du_price: {title: "3. Помещения и новая плата", columns: RENT},
   lease_act_return: {title: "3. Возвращаемые помещения", columns: PREMISES},
   lease_act_death: {title: "3. Возвращаемые помещения", columns: PREMISES},
+  servitude_act_start: {title: "3. Места размещения", columns: [["place", "Місце (адреса, під'їзд)"],
+    ["area", "Площа, кв.м"], ["config", "Найменування обладнання"], ["spot", "Розташування у Місці"]]},
+  servitude_act_end: {title: "3. Возвращаемые места (пустой «Стан»: «Без пошкоджень. У доброму стані.»)",
+    columns: [["place", "Місце (адреса, під'їзд)"], ["area", "Площа, кв.м"], ["state", "Стан Місця"]]},
   service_act_start: {title: "3. Места размещения", columns: [...PLACES, ["price", "Плата в місяць, грн"]]},
   service_du_price: {title: "3. Места и новая плата", columns: [...PLACES, ["price", "Плата в місяць, грн"]]},
   service_du_holiday: {title: "3. Места и временная плата", columns: [...PLACES, ["price", "Плата в місяць, грн"]]},
@@ -257,7 +261,7 @@ function addRow(values = {}) {
 
 // введённое в таблице не теряется при переключении; у документов аренды помещения общие
 const savedRows = {};
-const store = kind => kind.match(/^(lease|costs|service)_/)?.[1] || kind;
+const store = kind => kind.match(/^(lease|costs|service|servitude)_/)?.[1] || kind;
 let tableKind = "";
 function drawTable(kind) {
   const table = TABLES[kind];

@@ -1,4 +1,4 @@
-"""Шаблоны аренды, субаренды, участия в расходах и содержания мест: какой исходный файл чем является.
+"""Шаблоны аренды, субаренды, участия в расходах, содержания мест и сервитута: какой исходный файл чем является.
 
 Ключ: имя файла без расширения и без даты редакции в конце.
 Значение: документ, тип КА, размещение (None, если документ общий), подписант.
@@ -152,6 +152,15 @@ SERVICE = {
     "ДУ оплата (призупинення+продовження) дог послуг з утримання обладнання УК ТОВ": ("du_suspend", "tov", None, "director"),
 }
 
+# безоплатный сервитут: КА «Власник»; «all» значит один файл для ОСББ и юрлиц
+SERVITUDE = {
+    "Дог сервітуту безоплатний": ("contract", "osbb", None, "director"),
+    "Дог сервітуту з ТОВ безоплатний": ("contract", "tov", None, "director"),
+    "Акт встановлення Договору сервітуту": ("act_start", "all", None, "director"),
+    "Акт при припиненні Договору сервітуту": ("act_end", "all", None, "director"),
+    "ДУ про припинення дії Дог сервітуту": ("du_stop", "all", None, "director"),
+}
+
 
 def key(name):
     """Различия в пробелах, регистре и дате редакции не мешают узнать файл."""
@@ -163,7 +172,8 @@ def key(name):
 
 
 KNOWN = {key(name): (family, *value)
-         for family, files in (("lease", FILES), ("sublease", SUBLEASE), ("costs", COSTS), ("service", SERVICE))
+         for family, files in (("lease", FILES), ("sublease", SUBLEASE), ("costs", COSTS), ("service", SERVICE),
+                               ("servitude", SERVITUDE))
          for name, value in files.items()}
 
 

@@ -78,9 +78,16 @@ SERVICE_DOCUMENTS = {
     "du_stop": LEASE_DOCUMENTS["du_stop"],
     "du_suspend": SUBLEASE_DOCUMENTS["du_suspend"],
 }
+# безоплатный сервитут: КА «Власник» даёт нам место, денег нет
+SERVITUDE_DOCUMENTS = {
+    "contract": ("Договір про встановлення сервітуту", "Договір сервітуту"),
+    "act_start": ("Акт про встановлення сервітуту", "Акт встановлення"),
+    "act_end": ("Акт про припинення сервітуту", "Акт припинення"),
+    "du_stop": LEASE_DOCUMENTS["du_stop"],
+}
 # какие поля из fields.LEASE_INPUTS спрашивать для документа
 LEASE_FIELDS = {
-    "contract": ["premises_basis", "kp_tax_status", "kp_tax_payer", "kp_accountant_name", "kp_accountant_phone"],
+    "contract": ["property_number", "property_date", "premises_basis", "kp_tax_status", "kp_tax_payer", "kp_accountant_name", "kp_accountant_phone"],
     "act_accept": ["vat"],
     "act_start": ["vat"],
     "act_keys": ["vat"],
@@ -101,8 +108,11 @@ FAMILIES = {
     "sublease": ("Суборенда місця під поштомат (платимо ми)", SUBLEASE_DOCUMENTS),
     "costs": ("Участь у витратах на утримання будинку (платимо ми)", COSTS_DOCUMENTS),
     "service": ("Утримання місць розміщення (платимо ми)", SERVICE_DOCUMENTS),
+    "servitude": ("Сервітут (безоплатний)", SERVITUDE_DOCUMENTS),
 }
-UNPLACED = ("placement", "service")  # договор не делится на уличный и внутренний
+# с какими типами КА бывает вид договора; у остальных с ФОП, физлицами и юрлицами
+KINDS = {"costs": ("osbb",), "service": ("tov",), "servitude": ("osbb", "tov")}
+UNPLACED = ("placement", "service", "servitude")  # договор не делится на уличный и внутренний
 PLACEMENTS = {"outdoor": "вуличний", "indoor": "внутрішній", "network": "мережа"}
 SIGNERS = {"director": "директор", "edo": "директор (ЕДО)", "rep": "представник за довіреністю"}
 
@@ -127,6 +137,8 @@ BLANKS = {
     "resume_month": "__________ 202_ року", "prolong_clause": "___", "prolong_count": "__ (__________)",
     # содержание мест, см. docs/service.md
     "kp_tax_payer": "______________", "act_ref": "_____",
+    # сервитут, см. docs/servitude.md
+    "property_number": "___", "property_date": "__.__.______",
 }
 # у ОСББ свои названия и должность подписанта
 OSBB_BLANKS = {
@@ -206,8 +218,7 @@ def find_template(document, kind, signer="director", family="placement", placeme
     """
     if family not in FAMILIES or document not in FAMILIES[family][1] or signer not in SIGNERS or kind not in TYPES:
         return None
-    # участие в расходах только с ОСББ, содержание только с юрлицом
-    if (kind == "osbb") != (family == "costs") or (family == "service" and kind != "tov"):
+    if kind not in KINDS.get(family, ("fop", "fiz", "tov")):
         return None
     if signer == "edo" and family not in ("costs", "service"):  # отдельный договор директора для ЕДО
         return None
@@ -282,6 +293,8 @@ def fill(values, template=None):
     context["city_top"] = context["city_full"] if city else "м. Київ"
     if context["nb_proxy_date"] != BLANKS["nb_proxy_date"]:
         context["nb_proxy_date"] = date_digits(context["nb_proxy_date"])
+    if context["property_date"] != BLANKS["property_date"]:
+        context["property_date"] = date_digits(context["property_date"])
     context["contract_date"] = long_date(values.get("contract_date"))
     # у приложения своя дата: дату договора вместо неё подставлять нельзя
     context["act_date"] = long_date(values.get("act_date")

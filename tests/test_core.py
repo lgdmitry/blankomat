@@ -23,10 +23,11 @@ from blankomat.settings import KEYS
 from blankomat.validate import iban_ok, rnokpp_ok
 from blankomat.words import amount_rent, amount_words, places_genitive
 from tools.lease_templates import (COSTS as COSTS_FILES, FILES as LEASE_FILES, SERVICE as SERVICE_FILES,
-                                   SUBLEASE as SUBLEASE_FILES, template_name)
+                                   SERVITUDE as SERVITUDE_FILES, SUBLEASE as SUBLEASE_FILES, template_name)
 from tools.prepare_costs import prepare_costs
 from tools.prepare_lease import prepare_lease
 from tools.prepare_service import prepare_service
+from tools.prepare_servitude import prepare_servitude
 from tools.prepare_templates import identify, prepare, sort_files
 
 # Настоящие документы в проект не копируем: тест читает их из этой папки, если она есть.
@@ -210,7 +211,9 @@ class Prepared(unittest.TestCase):
         self.assertEqual(len(set(names)), 24)
         names = [template_name(f"{name}.docx") for name in SERVICE_FILES]
         self.assertEqual(len(set(names)), 18)
-        self.assertIsNone(template_name("Дог сервітуту безоплатний.docx"))
+        _, names, _ = sort_files([Path(f"{name}.docx") for name in SERVITUDE_FILES])
+        self.assertEqual(len(names), 8)  # акты и ДУ идут и ОСББ, и юрлицам
+        self.assertIsNone(template_name("СЗ на зміну номера ПШ шаблон.docx"))
 
     def test_unknown_files_are_skipped(self):
         convert, lease, skipped = sort_files([Path(name) for name in (
@@ -724,6 +727,82 @@ class Service(unittest.TestCase):
             with self.subTest(path.name):
                 document = re.match(r"service_(\w+?)_tov_", path.stem).group(1)
                 text = document_text(fill(dict(self.VALUES, document=document), path))
+                self.assertNotIn("{", text)
+                self.assertIn("7/26", text)
+                self.assertIn("Тест П.І.", text)
+
+
+class Servitude(unittest.TestCase):
+    VALUES = {"type": "osbb", "family": "servitude", "contract_number": "7/26", "doc_number": "2", "city": "Харків",
+              "contract_date": "2026-03-05", "act_date": "2026-11-20",
+              "kp_name": "Об’єднання співвласників багатоквартирного будинку «Ромашка»",
+              "kp_short_name": "ОСББ «Ромашка»", "kp_edrpou": "00000000", "kp_address": "м. Тестів, вул. Лугова, 1",
+              "kp_iban": "UA213223130000026007233566001", "kp_signer_name": "Тест Петро Іванович",
+              "kp_signer_position": "Голова правління", "kp_signer_genitive": "голови правління Теста П.І.",
+              "property_number": "123", "property_date": "2025-12-01",
+              "rows": [{"place": "вул. Тестова, 1", "area": "1", "config": "МІНІ", "spot": "під’їзд 1"},
+                       {"place": "вул. Тестова, 2", "area": "1,5", "state": "Є подряпини."}]}
+
+    def convert(self, name, build):
+        doc = Document()
+        build(doc)
+        with tempfile.TemporaryDirectory() as folder:
+            source, target = Path(folder) / "in.docx", Path(folder) / "out.docx"
+            doc.save(source)
+            _, left = prepare_servitude(source, target, name)
+            document = re.match(r"servitude_(\w+?)_(?:osbb|tov)_", name).group(1)
+            data = fill(dict(self.VALUES, document=document), target)
+        self.assertEqual(left, [])
+        text = document_text(data)
+        self.assertNotIn("{", text)
+        return text
+
+    def test_contract(self):
+        def build(doc):
+            for line in ("ДОГОВІР №_____\nпро встановлення сервітуту", "м. ______\t«__» ______ 202_ р.",
+                         "Товариство з обмеженою відповідальністю  «______», далі – “Власник”, в особі Директора "
+                         "______, що діє на підставі Статуту",
+                         "Майно належить на підставі витягу з реєстру речових прав №___ від __.__._____р."):
+                doc.add_paragraph(line)
+            cell = doc.add_table(rows=1, cols=1).rows[0].cells[0]
+            cell.text = "ТОВ «______»"
+            for line in ("Р/р UA________", "Директор", "_______________ /___.__. ______ /"):
+                cell.add_paragraph(line)
+
+        text = self.convert("servitude_contract_tov_director", build)
+        for expected in ("ДОГОВІР №7/26", "«05» березня 2026 р.", "«Ромашка», далі – “Власник”, в особі голови",
+                         "прав №123 від 01.12.2025 р.", "Р/р UA213223130000026007233566001",
+                         "Голова правління\n______________ /Тест П.І./"):
+            self.assertIn(expected, text)
+
+    def test_return_of_places(self):
+        def build(doc):
+            doc.add_paragraph("Користувач повертає Майно загальною площею ______ кв.м.")
+            table = doc.add_table(rows=2, cols=3)
+            table.rows[0].cells[0].text = "№ п/п"
+
+        text = self.convert("servitude_act_end_osbb_director", build)
+        for expected in ("площею 2,5 кв.м.", "вул. Тестова, 1, площа 1 (один) м2",
+                         "Без пошкоджень. У доброму стані.", "Є подряпини."):
+            self.assertIn(expected, text)
+
+    def test_kinds(self):
+        with tempfile.TemporaryDirectory() as folder:
+            doc = Document()
+            doc.add_paragraph("текст")
+            for kind in ("osbb", "tov", "fop"):
+                doc.save(Path(folder) / f"servitude_du_stop_{kind}_director.docx")
+            with mock.patch("blankomat.fill.TEMPLATES", Path(folder)):
+                self.assertIsNotNone(find_template("du_stop", "osbb", "director", "servitude"))
+                self.assertIsNotNone(find_template("du_stop", "tov", "director", "servitude"))
+                self.assertIsNone(find_template("du_stop", "fop", "director", "servitude"))
+
+    def test_local_templates(self):
+        """Настоящие шаблоны есть только на рабочей машине."""
+        for path in sorted(TEMPLATE_DIR.glob("servitude_*.docx")):
+            with self.subTest(path.name):
+                document, kind = re.match(r"servitude_(\w+?)_(osbb|tov)_", path.stem).groups()
+                text = document_text(fill(dict(self.VALUES, document=document, type=kind), path))
                 self.assertNotIn("{", text)
                 self.assertIn("7/26", text)
                 self.assertIn("Тест П.І.", text)

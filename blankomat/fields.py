@@ -103,6 +103,8 @@ LEASE_INPUTS = {
     "resume_amount": {"label": "Плата з цього місяця, грн"},
     "place_amount": {"label": "Далі за одне місце на місяць, грн"},
     "act_ref": {"label": "Номер Акту-опису, що змінюється"},
+    "property_number": {"label": "Витяг з реєстру речових прав, №"},
+    "property_date": {"label": "Дата витягу", "type": "date"},
     "death_certificate": {"label": "Свідоцтво про смерть (серія і номер)"},
     "grace_month_1": {"label": "Перший пільговий місяць («вересень 2026 р.»)"},
     "grace_month_2": {"label": "Другий пільговий місяць"},
