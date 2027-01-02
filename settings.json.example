@@ -1,5 +1,7 @@
 {
   "company_director": "Прізвища Ім'я По батькові (родовий відмінок)",
+  "company_director_dative": "Прізвищу Імені По батькові (давальний відмінок)",
+  "company_director_signature": "І.П. Прізвище",
   "company_address": "00000, м. Місто, вул. Назва, 1",
   "company_code": "00000000",
   "company_iban": "UA000000000000000000000000000",

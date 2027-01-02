@@ -4,7 +4,7 @@ from pathlib import Path
 
 PATH = Path(__file__).resolve().parent.parent / "settings.json"
 KEYS = [
-    "company_director", "company_address", "company_code", "company_iban", "company_vat",
+    "company_director", "company_director_dative", "company_director_signature", "company_address", "company_code", "company_iban", "company_vat",
     "company_email", "company_phone", "manager_name", "manager_phone",
     "nb_rep", "nb_proxy_number", "nb_proxy_date",
 ]

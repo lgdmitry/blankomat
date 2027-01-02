@@ -64,6 +64,8 @@
     <label><span>Довіреність №</span><input type="text" id="nb_proxy_number"></label>
     <label><span>Довіреність від</span><input type="date" id="nb_proxy_date"></label>
     <label><span>Директор (кого: родовий відмінок)</span><input type="text" id="company_director"></label>
+    <label><span>Директор (кому: давальний відмінок)</span><input type="text" id="company_director_dative"></label>
+    <label><span>Директор у підписі («І.П. Прізвище»)</span><input type="text" id="company_director_signature"></label>
     <label><span>Адреса компанії</span><input type="text" id="company_address"></label>
     <label><span>ЄДРПОУ</span><input type="text" id="company_code"></label>
     <label><span>IBAN компанії</span><input type="text" id="company_iban"></label>
@@ -167,7 +169,7 @@ const TABLES = {
   costs_act_keys: {title: "3. Передаваемые ключи", columns: [["place", "Територія (адреса, під'їзд)"],
     ["key", "Ключ (назва, номер)"], ["key_qty", "Кількість, шт."], ["key_cost", "Загальна вартість, грн"]]},
 };
-const SETTINGS = ["company_director", "company_address", "company_code", "company_iban", "company_vat",
+const SETTINGS = ["company_director", "company_director_dative", "company_director_signature", "company_address", "company_code", "company_iban", "company_vat",
   "company_email", "company_phone", "manager_name", "manager_phone", "nb_rep", "nb_proxy_number", "nb_proxy_date"];
 const HEADERS = {"X-Requested-With": "blankomat"};
 

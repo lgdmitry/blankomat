@@ -819,7 +819,9 @@ class Misc(unittest.TestCase):
               "contract_date": "2026-03-05", "act_date": "2026-11-20", "kp_name": "Товариство «Ромашка»",
               "kp_short_name": "ТОВ «Ромашка»", "kp_signer_name": "Тест Петро Іванович",
               "kp_signer_genitive": "директора Теста П.І.", "company_code": "00000000",
-              "company_address": "01001, м. Тестів, вул. Лугова, 1", "manager_name": "Менеджер Марія Миколаївна"}
+              "company_address": "01001, м. Тестів, вул. Лугова, 1", "manager_name": "Менеджер Марія Миколаївна",
+              "company_director": "Нового Петра Петровича", "company_director_dative": "Новому Петру Петровичу",
+              "company_director_signature": "П.П. Новий"}
 
     def convert(self, name, lines, **values):
         doc = Document()
@@ -827,7 +829,7 @@ class Misc(unittest.TestCase):
             doc.add_paragraph(line)
         if name == "other_du_rename":
             cells = doc.add_table(rows=2, cols=2).rows[1].cells
-            cells[0].text = "____________________ /Т.Т. Тест/"
+            cells[0].text = "____________________ /І.І. Старий/"
         with tempfile.TemporaryDirectory() as folder:
             source, target = Path(folder) / "in.docx", Path(folder) / "out.docx"
             doc.save(source)
@@ -861,23 +863,26 @@ class Misc(unittest.TestCase):
     def test_rename(self):
         lines = ["ДОДАТКОВА УГОДА № ___\nдо Договору № ___ від ___ року\nм. ______ \t«___» ______ 2026 року",
                  "Сторона 1: Товариство, ідентифікаційний код юридичної особи 11111111, місцезнаходження: "
-                 "02002, м. Київ, вул. Стара, 2",
+                 "02002, м. Київ, вул. Стара, 2, в особі директора Старого Івана Івановича, що діє на підставі Статуту",
                  "Сторона 2: ______, в особі ______, що діє на підставі ______, разом – «Сторони»"]
         text = self.convert("other_du_rename", lines)
         for expected in ("Договору № 7/26 від «05» березня 2026 року", "особи 00000000",
                          "01001, м. Тестів, вул. Лугова, 1", "Сторона 2: Товариство «Ромашка», в особі директора",
-                         "ТОВ «Ромашка»", "______________ /Тест П.І./"):
+                         "ТОВ «Ромашка»", "______________ /Тест П.І./",
+                         "директора Нового Петра Петровича", "/П.П. Новий/"):
             self.assertIn(expected, text)
-        self.assertNotIn("11111111", text)
+        for old in ("11111111", "Старого", "Старий"):
+            self.assertNotIn(old, text)
 
     def test_memo(self):
-        lines = ["ПІБ", "Поштомат №1 ЖК Alpha закріплений за ТОВ _______договір № ______ від ______202__ року – "
+        lines = ["Директору ТОВ «Тест»", "Старому Івану Івановичу", "ПІБ", "Поштомат №1 ЖК Alpha закріплений за ТОВ _______договір № ______ від ______202__ року – "
                  "був замінений на Поштомат №2.", "Дата \t\tпідпис\t\tПІБ ТМ"]
         text = self.convert("other_memo_number", lines, type="fop", kp_name="Тест Петро Іванович",
                             locker_old="111", locker_place="ЖК Тест", locker_new="222")
         for expected in ("Менеджер Марія Миколаївна", "Поштомат №111 ЖК Тест", "за ФОП Тест П.І. договір",
-                         "на Поштомат №222", "«20» листопада 2026", "Менеджер М.М."):
+                         "на Поштомат №222", "«20» листопада 2026", "Менеджер М.М.", "Новому Петру Петровичу"):
             self.assertIn(expected, text)
+        self.assertNotIn("Старому", text)
 
     def test_other_family(self):
         with tempfile.TemporaryDirectory() as folder:

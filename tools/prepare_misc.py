@@ -47,7 +47,9 @@ RULES = {
         (r"(м\.\s*_+)(?=\s*[«“])", "{{city_full}}"),
         (r"(%s)" % DATE, "{{act_date}}"),
         (r"Сторона 2:\s*(_+, в особі _+, що діє на підставі _+)", "{{party_2_name}}{{party_2_rest}}"),
-        # наш код и адрес берутся из настроек, как в остальных документах
+        # наши директор, код и адрес берутся из настроек, а не из оригинала
+        (r"особі директора ([^_,{]+?), що діє", "{{company_director}}"),
+        (r"_\s*/\s*([А-ЯІЇЄ]\.\s?[А-ЯІЇЄ]\.\s?[А-ЯІЇЄ][а-яіїє']+)\s*/", "{{company_director_signature}}"),
         (r"(?:[Іі]дентифікаційн(?:ий|им) код(?:ом)?(?: юридичної особи)?|ЄДРПОУ:)\s*(\d{8})", "{{company_code}}"),
         (r"(\d{5}, м\. Київ, [^,\n]+, \d+)", "{{company_address}}"),
     ],
@@ -76,6 +78,20 @@ def letterhead(doc):
         if rel.reltype.endswith("/header"):
             for p in rel.target_part.element.iter(qn("w:p")):
                 apply(p, LETTERHEAD)
+
+
+def addressee(doc):
+    """Фамилия директора под строкой «Директору ТОВ …» берётся из настроек."""
+    found = False
+    for p in doc.element.body.iter(qn("w:p")):
+        text = text_of(p).strip()
+        if not text:
+            continue
+        if found:
+            put(p, r"^\s*(\S.*?)\s*$", "{{company_director_dative}}")
+            return
+        found = text.startswith("Директору ")
+    raise ValueError("не найдена строка «Директору …»")
 
 
 def second_party_signature(doc):
@@ -128,7 +144,6 @@ def prepare_misc(src, dst, name):
         if minimum:
             for both, one in ROLES[family].items():
                 apply(p, [("(%s)" % both, one)])
-            # в смене названия и записке директор и реквизиты вписаны как есть, в том числе в подписи
             for pattern, key in COMPANY:
                 match = re.search(pattern, text_of(p))
                 if match:
@@ -147,7 +162,8 @@ def prepare_misc(src, dst, name):
         for field in ("contract_date", "act_date"):
             put(p, r"\{\{%s(\}\})(?=р)" % field, "}} ")
         right_align(doc, p)
-        ours = SIGNATURES.search(text_of(p))  # линия с фамилией нашего директора
+        # линия с фамилией нашего директора
+        ours = SIGNATURES.search(text_of(p)) or "{{company_director_signature}}" in text_of(p)
         if unfilled(p) and not ours:
             left.append((p, text_of(p).strip()))
 
@@ -155,6 +171,7 @@ def prepare_misc(src, dst, name):
         second_party_signature(doc)
     if document == "memo_number":
         letterhead(doc)
+        addressee(doc)
     remaining = set(doc.element.body.iter(qn("w:p")))
     left = [text for p, text in left if p in remaining and unfilled(p)]
     remove_yellow(doc)
