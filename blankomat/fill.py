@@ -38,6 +38,7 @@ LEASE_DOCUMENTS = {
     "du_price": ("ДУ: зміна орендної плати", "ДУ зміна плати"),
     "du_holiday": ("ДУ: орендні канікули", "ДУ канікули"),
     "du_prolong": ("ДУ: пролонгація договору", "ДУ пролонгація"),
+    "du_minimum": ("ДУ: плата за мінімальний період", "ДУ мін. період"),
 }
 # субаренда: то же, но КА сам арендует помещение
 SUBLEASE_DOCUMENTS = {
@@ -51,6 +52,7 @@ SUBLEASE_DOCUMENTS = {
     "du_holiday": ("ДУ: орендні канікули", "ДУ канікули"),
     "du_suspend": ("ДУ: призупинення оплати та нова плата", "ДУ призупинення"),
     "du_prolong": LEASE_DOCUMENTS["du_prolong"],
+    "du_minimum": LEASE_DOCUMENTS["du_minimum"],
 }
 # участие в расходах дома: мы «Оператор», платим ОСББ или ЖБК
 COSTS_DOCUMENTS = {
@@ -85,6 +87,11 @@ SERVITUDE_DOCUMENTS = {
     "act_end": ("Акт про припинення сервітуту", "Акт припинення"),
     "du_stop": LEASE_DOCUMENTS["du_stop"],
 }
+# не про конкретный вид договора
+OTHER_DOCUMENTS = {
+    "du_rename": ("ДУ: зміна нашої назви", "ДУ зміна назви"),
+    "memo_number": ("Службова записка: заміна поштомата", "СЗ заміна поштомата"),
+}
 # какие поля из fields.LEASE_INPUTS спрашивать для документа
 LEASE_FIELDS = {
     "contract": ["property_number", "property_date", "premises_basis", "kp_tax_status", "kp_tax_payer", "kp_accountant_name", "kp_accountant_phone"],
@@ -102,6 +109,9 @@ LEASE_FIELDS = {
     "du_prolong": ["prolong_to", "prolong_clause", "prolong_count"],
 }
 LEASE_FIELDS["du_suspend_prior"] = LEASE_FIELDS["du_suspend"]
+LEASE_FIELDS["du_minimum"] = ["min_month", "min_amount", "vat", "normal_from", "fee_basis", "premises_act",
+                              "premises_act_date", "kp_bank"]
+LEASE_FIELDS["memo_number"] = ["locker_old", "locker_place", "locker_new"]
 FAMILIES = {
     "placement": ("Розміщення поштоматів (нам платять)", DOCUMENTS),
     "lease": ("Оренда місця під поштомат (платимо ми)", LEASE_DOCUMENTS),
@@ -109,9 +119,11 @@ FAMILIES = {
     "costs": ("Участь у витратах на утримання будинку (платимо ми)", COSTS_DOCUMENTS),
     "service": ("Утримання місць розміщення (платимо ми)", SERVICE_DOCUMENTS),
     "servitude": ("Сервітут (безоплатний)", SERVITUDE_DOCUMENTS),
+    "other": ("Інші документи", OTHER_DOCUMENTS),
 }
 # с какими типами КА бывает вид договора; у остальных с ФОП, физлицами и юрлицами
-KINDS = {"costs": ("osbb",), "service": ("tov",), "servitude": ("osbb", "tov")}
+KINDS = {"costs": ("osbb",), "service": ("tov",), "servitude": ("osbb", "tov"),
+         "other": ("fop", "fiz", "tov", "osbb")}
 UNPLACED = ("placement", "service", "servitude")  # договор не делится на уличный и внутренний
 PLACEMENTS = {"outdoor": "вуличний", "indoor": "внутрішній", "network": "мережа"}
 SIGNERS = {"director": "директор", "edo": "директор (ЕДО)", "rep": "представник за довіреністю"}
@@ -139,6 +151,9 @@ BLANKS = {
     "kp_tax_payer": "______________", "act_ref": "_____",
     # сервитут, см. docs/servitude.md
     "property_number": "___", "property_date": "__.__.______",
+    # прочее, см. docs/misc.md
+    "min_month": "__________ 202_ року", "locker_old": "______", "locker_place": "______", "locker_new": "______",
+    "premises_act": "__",
 }
 # у ОСББ свои названия и должность подписанта
 OSBB_BLANKS = {
@@ -222,6 +237,9 @@ def find_template(document, kind, signer="director", family="placement", placeme
         return None
     if signer == "edo" and family not in ("costs", "service"):  # отдельный договор директора для ЕДО
         return None
+    if family == "other":  # один шаблон на все типы КА, подписывает директор
+        path = TEMPLATES / f"other_{document}.docx"
+        return path if signer == "director" and path.exists() else None
     if family != "placement":
         placed = document == "contract" and family not in UNPLACED
         if placed and (placement not in PLACEMENTS or (placement, family) == ("network", "lease")):
@@ -249,11 +267,13 @@ def party_2(context, kind):
     """Сторона-2 в приложениях: преамбула и реквизиты по типу КА. Формулировки как в договорах."""
     c = context
     contacts = [f"IBAN: {c['kp_iban']}", f"тел. {c['kp_phone']}", f"email: {c['kp_email']}"]
-    if kind == "tov":
+    if kind in COMPANIES:
         name = c["kp_name"]
         rest = f", в особі {c['kp_signer_genitive']}, що діє на підставі {c['kp_signer_basis']}"
         title = [c["kp_short_name"]]
         details = [c["kp_address"], f"ЄДРПОУ: {c['kp_edrpou']}", contacts[0], c["kp_tax_line"], *contacts[1:]]
+        if kind == "osbb" and c["kp_tax_line"] == BLANKS["kp_tax"]:
+            details.remove(c["kp_tax_line"])  # ОСББ обычно не плательщик ПДВ
     elif kind == "fiz":
         name = f"Фізична особа — громадянин України {c['kp_name']}"
         rest = (f", що діє на підставі власного волевиявлення, паспорт {c['kp_passport']}, виданий "
@@ -267,6 +287,27 @@ def party_2(context, kind):
         title = ["Фізична особа – підприємець", c["kp_name"]]
         details = [f"РНОКПП {c['kp_code']}", c["kp_address"], contacts[0], c["kp_tax_line"], *contacts[1:]]
     return {"party_2_name": name, "party_2_rest": rest, "party_2_title": title, "party_2_details": details}
+
+
+def other_inputs(values, context, kind):
+    """Поля доплаты за минимальный период и записки о замене почтомата."""
+    text = lambda key: str(values.get(key, "")).strip()
+    amount = number(text("min_amount"), "Плата за месяц") if text("min_amount") else None
+    vat_sum = f"{amount / 6:,.2f}".replace(",", " ").replace(".", ",") if amount is not None else "_________"
+    vat_part = {"з ПДВ": f"у тому числі ПДВ 20% — {vat_sum} грн", "без ПДВ": "без ПДВ"}.get(
+        text("vat"), "[у тому числі ПДВ 20% — _________ грн / без ПДВ]")
+    act_date = date_digits(text("premises_act_date")) if text("premises_act_date") else "______"
+    basis = {
+        "Договором": "Договором.",
+        "Актом приймання-передачі":
+            f"Актом приймання-передачі нежитлового приміщення №{context['premises_act']} від {act_date}.",
+    }.get(text("fee_basis"), "Договором/Актом приймання-передачі нежитлового приміщення №__ від ______.")
+    short = context["kp_short"] if context["kp_short"] != BLANKS["kp_short"] else "______________"
+    title = {"fop": f"ФОП {short}", "fiz": short}.get(kind, context["kp_short_name"])
+    return {"min_amount": amount_full(amount) if amount is not None
+            else "___________ грн (__________ гривень 00 копійок)",
+            "vat_part": vat_part, "normal_from": plain_date(text("normal_from")), "fee_basis_phrase": basis,
+            "kp_title": title}
 
 
 def fill(values, template=None):
@@ -332,6 +373,7 @@ def fill(values, template=None):
     hryvni, kopiiky = split_amount(total) if total is not None else ("______", "__")
     context["total_short"] = f"{hryvni} грн. {kopiiky:0>2} коп."
 
+    context.update(other_inputs(values, context, kind))
     context.update(party_2(context, kind))
 
     template = template or find_template(document, kind, values.get("signer") or "director",

@@ -22,10 +22,12 @@ from blankomat.parse import find_registration, merge, parse
 from blankomat.settings import KEYS
 from blankomat.validate import iban_ok, rnokpp_ok
 from blankomat.words import amount_rent, amount_words, places_genitive
-from tools.lease_templates import (COSTS as COSTS_FILES, FILES as LEASE_FILES, SERVICE as SERVICE_FILES,
+from tools.lease_templates import (COSTS as COSTS_FILES, FILES as LEASE_FILES, MISC as MISC_FILES,
+                                   SERVICE as SERVICE_FILES,
                                    SERVITUDE as SERVITUDE_FILES, SUBLEASE as SUBLEASE_FILES, template_name)
 from tools.prepare_costs import prepare_costs
 from tools.prepare_lease import prepare_lease
+from tools.prepare_misc import prepare_misc
 from tools.prepare_service import prepare_service
 from tools.prepare_servitude import prepare_servitude
 from tools.prepare_templates import identify, prepare, sort_files
@@ -213,7 +215,11 @@ class Prepared(unittest.TestCase):
         self.assertEqual(len(set(names)), 18)
         _, names, _ = sort_files([Path(f"{name}.docx") for name in SERVITUDE_FILES])
         self.assertEqual(len(names), 8)  # акты и ДУ идут и ОСББ, и юрлицам
-        self.assertIsNone(template_name("СЗ на зміну номера ПШ шаблон.docx"))
+        _, names, _ = sort_files([Path(f"{name}.docx") for name in MISC_FILES])
+        self.assertEqual(sorted(names), ["lease_du_minimum_tov_director", "other_memo_number",
+                                         "sublease_du_minimum_tov_director"])
+        self.assertEqual(template_name("ДУ про зміну найменування ТОВ.docx"), "other_du_rename")
+        self.assertIsNone(template_name("Невідомий договір.docx"))
 
     def test_unknown_files_are_skipped(self):
         convert, lease, skipped = sort_files([Path(name) for name in (
@@ -806,6 +812,90 @@ class Servitude(unittest.TestCase):
                 self.assertNotIn("{", text)
                 self.assertIn("7/26", text)
                 self.assertIn("Тест П.І.", text)
+
+
+class Misc(unittest.TestCase):
+    VALUES = {"type": "tov", "signer": "director", "contract_number": "7/26", "doc_number": "2", "city": "Харків",
+              "contract_date": "2026-03-05", "act_date": "2026-11-20", "kp_name": "Товариство «Ромашка»",
+              "kp_short_name": "ТОВ «Ромашка»", "kp_signer_name": "Тест Петро Іванович",
+              "kp_signer_genitive": "директора Теста П.І.", "company_code": "00000000",
+              "company_address": "01001, м. Тестів, вул. Лугова, 1", "manager_name": "Менеджер Марія Миколаївна"}
+
+    def convert(self, name, lines, **values):
+        doc = Document()
+        for line in lines:
+            doc.add_paragraph(line)
+        if name == "other_du_rename":
+            cells = doc.add_table(rows=2, cols=2).rows[1].cells
+            cells[0].text = "____________________ /Т.Т. Тест/"
+        with tempfile.TemporaryDirectory() as folder:
+            source, target = Path(folder) / "in.docx", Path(folder) / "out.docx"
+            doc.save(source)
+            _, left = prepare_misc(source, target, name)
+            family = name.split("_")[0]
+            document = name.removeprefix("other_") if family == "other" else "du_minimum"
+            data = fill(dict(self.VALUES, family=family, document=document, **values), target)
+        self.assertEqual(left, [])
+        text = document_text(data)
+        self.assertNotIn("{", text)
+        return text
+
+    def test_minimum_period(self):
+        lines = ["ДОДАТКОВА УГОДА № _",
+                 "до  Договору суборенди/оренди нежитлового приміщення № ______",
+                 "За грудень 2026 року щомісячна плата становить ______ грн (______ гривень 00 копійок) "
+                 "[у тому числі ПДВ 20% — ______ грн / без ПДВ].",
+                 "Починаючи з ______ року плата в розмірі, передбаченому Договором/Актом приймання-передачі "
+                 "нежитлового приміщення №__ від ______ (зазначити  необхідне)."]
+        text = self.convert("sublease_du_minimum_tov_director", lines, min_month="січень 2027 року",
+                            min_amount="300", vat="з ПДВ", normal_from="2027-02-01",
+                            fee_basis="Актом приймання-передачі", premises_act="5", premises_act_date="2026-03-04")
+        for expected in ("Договору суборенди нежитлового приміщення № 7/26", "За січень 2027 року",
+                         "300,00 грн (триста гривень 00 копійок) у тому числі ПДВ 20% — 50,00 грн",
+                         "з 01 лютого 2027 року", "приміщення №5 від 04.03.2026."):
+            self.assertIn(expected, text)
+        text = self.convert("lease_du_minimum_tov_director", lines)
+        self.assertIn("Договору оренди", text)
+        self.assertIn("[у тому числі ПДВ 20% — _________ грн / без ПДВ]", text)  # ставку не угадываем
+
+    def test_rename(self):
+        lines = ["ДОДАТКОВА УГОДА № ___\nдо Договору № ___ від ___ року\nм. ______ \t«___» ______ 2026 року",
+                 "Сторона 1: Товариство, ідентифікаційний код юридичної особи 11111111, місцезнаходження: "
+                 "02002, м. Київ, вул. Стара, 2",
+                 "Сторона 2: ______, в особі ______, що діє на підставі ______, разом – «Сторони»"]
+        text = self.convert("other_du_rename", lines)
+        for expected in ("Договору № 7/26 від «05» березня 2026 року", "особи 00000000",
+                         "01001, м. Тестів, вул. Лугова, 1", "Сторона 2: Товариство «Ромашка», в особі директора",
+                         "ТОВ «Ромашка»", "______________ /Тест П.І./"):
+            self.assertIn(expected, text)
+        self.assertNotIn("11111111", text)
+
+    def test_memo(self):
+        lines = ["ПІБ", "Поштомат №1 ЖК Alpha закріплений за ТОВ _______договір № ______ від ______202__ року – "
+                 "був замінений на Поштомат №2.", "Дата \t\tпідпис\t\tПІБ ТМ"]
+        text = self.convert("other_memo_number", lines, type="fop", kp_name="Тест Петро Іванович",
+                            locker_old="111", locker_place="ЖК Тест", locker_new="222")
+        for expected in ("Менеджер Марія Миколаївна", "Поштомат №111 ЖК Тест", "за ФОП Тест П.І. договір",
+                         "на Поштомат №222", "«20» листопада 2026", "Менеджер М.М."):
+            self.assertIn(expected, text)
+
+    def test_other_family(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Document().save(Path(folder) / "other_memo_number.docx")
+            with mock.patch("blankomat.fill.TEMPLATES", Path(folder)):
+                for kind in ("fop", "fiz", "tov", "osbb"):
+                    self.assertIsNotNone(find_template("memo_number", kind, "director", "other"))
+                self.assertIsNone(find_template("memo_number", "tov", "rep", "other"))
+
+    def test_local_templates(self):
+        """Настоящие шаблоны есть только на рабочей машине."""
+        for path in sorted([*TEMPLATE_DIR.glob("other_*.docx"), *TEMPLATE_DIR.glob("*_du_minimum_*.docx")]):
+            with self.subTest(path.name):
+                family = path.stem.split("_")[0]
+                document = path.stem.removeprefix("other_") if family == "other" else "du_minimum"
+                text = document_text(fill(dict(self.VALUES, family=family, document=document), path))
+                self.assertNotIn("{", text)
+                self.assertIn("7/26", text)
 
 
 class Core(unittest.TestCase):

@@ -158,6 +158,10 @@ def sort_files(paths):
             for signer in ("director", "rep"):
                 lease[name.removesuffix("any") + signer] = path
             continue
+        if name and name.startswith("rent_"):  # один оригинал для аренды и субаренды
+            for family in ("lease", "sublease"):
+                lease[name.replace("rent_", f"{family}_")] = path
+            continue
         if name and "_all_" in name:  # один оригинал для ОСББ и юрлиц
             for kind in ("osbb", "tov"):
                 lease[name.replace("_all_", f"_{kind}_")] = path
@@ -361,6 +365,7 @@ def main(folder):
     from tools.prepare_lease import prepare_lease
     from tools.prepare_service import prepare_service
     from tools.prepare_servitude import prepare_servitude
+    from tools.prepare_misc import prepare_misc
 
     files, lease, skipped = sort_files(sorted(Path(folder).glob("*.docx")))
     if not files and not lease:
@@ -371,8 +376,10 @@ def main(folder):
             found.setdefault(key, value)
         print(f"{name}.docx  <-  {path.name}")
     for name, path in lease.items():
-        convert = {"costs": prepare_costs, "service": prepare_service,
-                   "servitude": prepare_servitude}.get(name.split("_")[0], prepare_lease)
+        convert = {"costs": prepare_costs, "service": prepare_service, "servitude": prepare_servitude,
+                   "other": prepare_misc}.get(name.split("_")[0], prepare_lease)
+        if "_du_minimum_" in name:
+            convert = prepare_misc
         company, left = convert(path, TEMPLATES / f"{name}.docx", name)
         for key, value in company.items():
             found.setdefault(key, value)

@@ -384,16 +384,18 @@ function showTemplate() {
   const lease = leased();
   const used = new Set(t ? t.mapping.map(r => r.key) : []);
   const appendix = kind && kind !== "contract";
-  $("#city").parentElement.hidden = own && !used.has("city");
+  const memo = kind === "memo_number";  // внутренняя записка: без города и номера
+  $("#city").parentElement.hidden = memo || (own && !used.has("city"));
   $("#contract_number").parentElement.hidden = own && !used.has("contract_number");
   $("#contract_date").parentElement.hidden = appendix || (own && !used.has("contract_date"));
   $("#actdatebox").hidden = own || kind !== "contract" || lease;
   for (const id of ["basedatebox", "docnumberbox", "docdatebox"]) $("#" + id).hidden = !appendix;
+  if (memo) $("#docnumberbox").hidden = true;
   $("#enddatebox").hidden = kind !== "du_stop";
   $("#signingbox").hidden = kind !== "du_price" || lease;
   const act = String(kind).startsWith("act");
   $("#docnumberlabel").textContent = act ? "Номер акту" : "Номер дод. угоди";
-  $("#docdatelabel").textContent = act ? "Дата акту" : "Дата дод. угоди";
+  $("#docdatelabel").textContent = memo ? "Дата записки" : act ? "Дата акту" : "Дата дод. угоди";
   showMissing();
 
   const names = new Set((t ? t.mapping : []).filter(r => r.kind === "manual").map(r => r.label));

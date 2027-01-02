@@ -161,6 +161,12 @@ SERVITUDE = {
     "ДУ про припинення дії Дог сервітуту": ("du_stop", "all", None, "director"),
 }
 
+# прочее; «rent» значит один оригинал для аренды и субаренды
+MISC = {
+    "ДУ для відшкодування за ПШ для ТОВ УК ПП АТ (доплата за мин.період )": ("rent", "du_minimum", "tov", None, "director"),
+    "СЗ на зміну номера ПШ шаблон": ("other", "memo_number", None, None, None),
+}
+
 
 def key(name):
     """Различия в пробелах, регистре и дате редакции не мешают узнать файл."""
@@ -175,9 +181,15 @@ KNOWN = {key(name): (family, *value)
          for family, files in (("lease", FILES), ("sublease", SUBLEASE), ("costs", COSTS), ("service", SERVICE),
                                ("servitude", SERVITUDE))
          for name, value in files.items()}
+# в этих записях вид договора указан первым значением, а не ключом таблицы
+KNOWN.update({key(name): value for name, value in MISC.items()})
+# в имени этого файла название нашей компании, поэтому узнаётся по началу
+RENAME = "ду про зміну найменування"
 
 
 def template_name(filename):
     """-> имя шаблона программы или None, если файл не из этого набора."""
+    if key(filename).startswith(RENAME):
+        return "other_du_rename"
     found = KNOWN.get(key(filename))
     return "_".join(filter(None, found)) if found else None

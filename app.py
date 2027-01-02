@@ -57,7 +57,9 @@ def template_text(path):
 
 
 # поле формы может попадать в шаблон только производной от него фразой
-DERIVED = {"vat": ["vat", "vat_included", "vat_phrase", "vat_paid"],
+DERIVED = {"vat": ["vat", "vat_included", "vat_phrase", "vat_paid", "vat_part"],
+           "fee_basis": ["fee_basis_phrase"], "premises_act": ["fee_basis_phrase"],
+           "premises_act_date": ["fee_basis_phrase"],
            "price_change": ["price_change", "territory_action"]}
 
 
@@ -80,7 +82,7 @@ def builtin_documents(kind, family):
             signers["director"] = "директор (на папері)"
         result[document] = {
             "label": label,
-            "signers": signers if lease or document == "contract" else {},
+            "signers": signers if family != "other" and (lease or document == "contract") else {},
             "placements": {p: n for p, n in PLACEMENTS.items() if any(p == f for _, f in found)},
             "fields": {k: LEASE_INPUTS[k] for k in LEASE_FIELDS.get(document, [])
                        if any("{{%s}}" % name in used for name in DERIVED.get(k, [k]))},
