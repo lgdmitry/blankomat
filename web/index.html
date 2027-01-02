@@ -208,6 +208,7 @@ async function upload(list) {
     if (kind !== $("#type").value) return;  // тип уже сменили, этот ответ устарел
     $("#files").replaceChildren(...data.files.map(f => f.error
       ? el("div", {className: "bad", textContent: `${f.name}: ${f.error}`})
+      : f.method === "empty" ? el("div", {textContent: `${f.name}: пустой файл, пропущен`})
       : el("details", {}, el("summary", {textContent: `${f.name}: ${f.method === "ocr" ? "распознан (OCR)" : "прочитан текст"}`}),
            el("pre", {textContent: f.text}))));
     drawFields(data.fields);

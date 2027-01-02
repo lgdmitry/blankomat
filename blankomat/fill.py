@@ -10,7 +10,7 @@ from docxtpl import DocxTemplate
 from .fields import TYPES
 from .parse import short_name
 from .settings import KEYS as SETTING_KEYS
-from .words import amount_full
+from .words import amount_full, amount_rent, integer_words
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates_docx"
 DEMO = TEMPLATES / "demo.docx"
@@ -35,6 +35,7 @@ LEASE_DOCUMENTS = {
     "du_stop": ("ДУ: припинення договору", "ДУ припинення"),
     "du_price": ("ДУ: зміна орендної плати", "ДУ зміна плати"),
     "du_holiday": ("ДУ: орендні канікули", "ДУ канікули"),
+    "du_prolong": ("ДУ: пролонгація договору", "ДУ пролонгація"),
 }
 # какие поля из fields.LEASE_INPUTS спрашивать для документа
 LEASE_FIELDS = {
@@ -45,6 +46,7 @@ LEASE_FIELDS = {
     "du_stop": ["kp_bank"],
     "du_price": ["vat", "price_change", "kp_bank"],
     "du_holiday": ["holiday_from", "holiday_to", "kp_bank"],
+    "du_prolong": ["prolong_to"],
 }
 FAMILIES = {
     "placement": ("Розміщення поштоматів (нам платять)", DOCUMENTS),
@@ -63,6 +65,7 @@ BLANKS = {
     "nb_proxy_date": "___", "doc_number": "___", "kp_edrpou": "______________",
     "kp_short_name": "ТОВ «____________________»", "kp_signer_genitive": "директора ____________________",
     "kp_signer_basis": "Статуту", "kp_passport": "серія ___ № _______",
+    "kp_signer_position": "Директор", "kp_vat": "______________",
     # аренда, см. docs/lease_fop.md
     "premises_basis": "______________", "kp_tax_status": "має статус ______________",
     "kp_accountant_name": "______________", "kp_accountant_phone": "______________",
@@ -111,8 +114,17 @@ def table_rows(rows):
             total += qty * number(item["price"], f"Строка {n}, плата")
             priced = True
         item["n"] = f"{n}."
+        item["area_text"] = area_text(item["area"], n) if item["area"] else ""
         out.append(item)
     return out, total if priced else None
+
+
+def area_text(area, n):
+    """1 -> «1 (один)», как в шаблонах аренды; дробная площадь остаётся цифрами."""
+    value = number(area, f"Строка {n}, площадь")
+    if value != value.to_integral_value():
+        return area.replace(".", ",")
+    return f"{int(value)} ({integer_words(int(value))})"
 
 
 def total_area(rows):
@@ -132,7 +144,13 @@ def find_template(document, kind, signer="director", family="placement", placeme
             return None
         parts = ("lease", document, kind, placement if document == "contract" else None, signer)
         path = TEMPLATES / f"{'_'.join(filter(None, parts))}.docx"
-        return path if path.exists() else None
+        if path.exists():
+            return path
+        # образец только там, где настоящих шаблонов аренды нет совсем
+        demo = TEMPLATES / "demo_lease.docx"
+        if document == "contract" and demo.exists() and not any(TEMPLATES.glob("lease_*.docx")):
+            return demo
+        return None
     name = f"contract_{kind}_{signer}" if document == "contract" else document
     path = TEMPLATES / f"{name}.docx"
     if path.exists():
@@ -181,14 +199,19 @@ def fill(values, template=None):
         context["kp_name"] = "Товариство з обмеженою відповідальністю «________________»"
     context["kp_tax_line"] = tax or BLANKS["kp_tax"]
     context["kp_passport_by"] = passport_by.strip() or "______________________________"
-    context["city_kyiv"] = str(values.get("city", "")).strip() or "Київ"
+    city = str(values.get("city", "")).strip()
+    context["city_kyiv"] = city or "Київ"
+    # в шаблонах аренды перед городом своё «м.» не стоит: село вводят как «с. …»
+    named = re.match(r"(м|с|смт|с-ще|місто|село|селище)[.\s]", city, re.I)
+    context["city_full"] = city if named else f"м. {context['city']}"
+    context["city_top"] = context["city_full"] if city else "м. Київ"
     if context["nb_proxy_date"] != BLANKS["nb_proxy_date"]:
         context["nb_proxy_date"] = date_digits(context["nb_proxy_date"])
     context["contract_date"] = long_date(values.get("contract_date"))
     # у приложения своя дата: дату договора вместо неё подставлять нельзя
     context["act_date"] = long_date(values.get("act_date")
                                     or (values.get("contract_date") if document == "contract" else None))
-    for key in ("end_date", "holiday_from", "holiday_to"):
+    for key in ("end_date", "holiday_from", "holiday_to", "prolong_to"):
         context[key] = long_date(values.get(key))
     manager = str(values.get("manager_name", "")).strip()
     context["manager_short"] = short_name(manager) if manager else "____________"
@@ -197,6 +220,8 @@ def fill(values, template=None):
     context["paper"] = values.get("signing") == "paper"
     context["rows"], total = table_rows(values.get("rows") or [])
     context["total"] = amount_full(total) if total is not None else "_____ (___________________________________)"
+    context["rent"] = (amount_rent(total) if total is not None
+                       else "_____ (___________________________________) гривень __ коп.")
 
     context["total_area"] = total_area(context["rows"])
 

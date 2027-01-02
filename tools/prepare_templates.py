@@ -153,6 +153,10 @@ def sort_files(paths):
         if path.name.startswith("~$"):
             continue  # служебный файл открытого в Word документа
         name = template_name(path.name)
+        if name and name.endswith("_any"):
+            for signer in ("director", "rep"):
+                lease[name.removesuffix("any") + signer] = path
+            continue
         if name:
             target = lease
         elif re.search("розміщення|платять", path.name, re.IGNORECASE):
@@ -277,6 +281,23 @@ def signing_choice(doc):
                 place(marker)
 
 
+def round_sizes(doc):
+    """Экспорт из Google Docs пишет дробные отступы и поля, а Word и python-docx ждут целые."""
+    for tag in ("w:pgSz", "w:pgMar", "w:ind", "w:tab"):
+        for element in doc.element.body.iter(qn(tag)):
+            for name, value in element.attrib.items():
+                if re.fullmatch(r"-?\d+\.\d+", value):
+                    element.set(name, str(round(float(value))))
+
+
+def remove_yellow(doc):
+    """Жёлтое в исходнике это пометки для человека, в готовом документе они не нужны."""
+    for tag in ("w:highlight", "w:shd"):
+        for mark in list(doc.element.body.iter(qn(tag))):
+            if mark.get(qn("w:val")) == "yellow" or mark.get(qn("w:fill")) == "FFFF00":
+                mark.getparent().remove(mark)
+
+
 def right_align(doc, p):
     """Дата прижата к правому полю, чтобы длинный месяц не переносил её на новую строку."""
     if put(p, r"\{\{city\w*\}\}(\s+)\{\{(?:contract|act)_date\}\}", "\t"):
@@ -325,12 +346,7 @@ def prepare(src, dst, name):
     if name == "du_price":
         signing_choice(doc)
 
-    # жёлтое в исходнике это пометки для человека, в готовом документе они не нужны
-    for tag in ("w:highlight", "w:shd"):
-        for mark in list(doc.element.body.iter(qn(tag))):
-            if mark.get(qn("w:val")) == "yellow" or mark.get(qn("w:fill")) == "FFFF00":
-                mark.getparent().remove(mark)
-
+    remove_yellow(doc)
     doc.save(dst)
     return found
 

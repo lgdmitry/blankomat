@@ -1,7 +1,8 @@
-"""Создаёт templates_docx/demo.docx: вымышленный договор со всеми полями программы.
+"""Создаёт образцы с вымышленным текстом: templates_docx/demo.docx («нам платять», ФОП)
+и templates_docx/demo_lease.docx (договор аренды для любого типа КА).
 
-Настоящий шаблон (fop_poshtomat.docx) в репозиторий не входит. Если он лежит рядом,
-программа берёт его, а если нет, то этот образец.
+Настоящие шаблоны в репозиторий не входят. Если они лежат рядом, программа берёт их,
+а если нет, то эти образцы.
 """
 from pathlib import Path
 
@@ -24,7 +25,35 @@ def requisites(doc):
         "______________ {{kp_short}}"])
 
 
+def save(doc, name):
+    for prop in ("author", "last_modified_by", "title", "subject", "keywords", "comments"):
+        setattr(doc.core_properties, prop, "")
+    doc.save(Path(__file__).resolve().parent.parent / "templates_docx" / name)
+
+
+def lease():
+    """Стороны подставляются по типу КА, поэтому образец один на всех."""
+    doc = Document()
+    doc.add_heading("ДЕМОНСТРАЦІЙНИЙ ДОГОВІР ОРЕНДИ №{{contract_number}}", level=1)
+    doc.add_paragraph("{{city_top}}, {{contract_date}} р.")
+    doc.add_paragraph("Це вигаданий зразок для перевірки програми, він не має юридичної сили.")
+    doc.add_paragraph("{{party_2_name}}{{party_2_rest}} (далі «Орендодавець»), та ТОВ «Демо-Компанія» "
+                      "(далі «Орендар») в особі директора {{company_director}} уклали цей договір.")
+    doc.add_paragraph("Приміщення належить Орендодавцю на підставі {{premises_basis}}.")
+    doc.add_paragraph("Орендодавець підтверджує, що {{kp_tax_status}}.")
+    doc.add_paragraph("Бухгалтерський облік Орендодавця: {{kp_accountant_name}} {{kp_accountant_phone}}")
+    table = doc.add_table(rows=1, cols=2)
+    theirs, ours = table.rows[0].cells
+    theirs.text = "\n".join(["Орендодавець:", "{{kp_name}}", "IBAN: {{kp_iban}}", "тел. {{kp_phone}}",
+                             "email: {{kp_email}}", "", "______________ {{kp_short}}"])
+    ours.text = "\n".join(["Орендар:", "ТОВ «Демо-Компанія»", "{{company_address}}", "IBAN: {{company_iban}}",
+                           "", "Представник ______________ {{manager_short}}"])
+    doc.add_paragraph("Відповідальний менеджер: {{manager_name}} {{manager_phone}}")
+    save(doc, "demo_lease.docx")
+
+
 def main():
+    lease()
     doc = Document()
     doc.add_heading("ДЕМОНСТРАЦІЙНИЙ ДОГОВІР №{{contract_number}}", level=1)
     doc.add_paragraph("м. {{city}}, {{contract_date}} року")
@@ -56,9 +85,7 @@ def main():
     doc.add_paragraph("Разом за місяць: {{total}}.")
     requisites(doc)
 
-    for name in ("author", "last_modified_by", "title", "subject", "keywords", "comments"):
-        setattr(doc.core_properties, name, "")
-    doc.save(Path(__file__).resolve().parent.parent / "templates_docx" / "demo.docx")
+    save(doc, "demo.docx")
 
 
 if __name__ == "__main__":

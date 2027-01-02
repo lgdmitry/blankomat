@@ -2,6 +2,7 @@ import io
 import json
 import os
 import re
+import shutil
 import tempfile
 import unittest
 import zipfile
@@ -10,6 +11,7 @@ from unittest import mock
 
 from docx import Document
 from docx.enum.text import WD_COLOR_INDEX
+from PIL import Image
 
 import app
 from blankomat import custom
@@ -19,7 +21,7 @@ from blankomat.fields import TYPES
 from blankomat.parse import find_registration, merge, parse
 from blankomat.settings import KEYS
 from blankomat.validate import iban_ok, rnokpp_ok
-from blankomat.words import amount_words
+from blankomat.words import amount_rent, amount_words
 from tools.lease_templates import FILES as LEASE_FILES, template_name
 from tools.prepare_lease import prepare_lease
 from tools.prepare_templates import identify, prepare, sort_files
@@ -107,6 +109,63 @@ def underscored(paragraphs, party_lines):
     return out
 
 
+class Foreign(unittest.TestCase):
+    """Чужие значения из документов КА в поля не попадают."""
+
+    def test_change_record_is_not_the_registration(self):
+        header = ("Дата та номер запису в Єдиному державному реєстрі юридичних осіб, "
+                  "фізичних осіб-підприємців та громадських формувань:\n")
+        for number in ("20000010001000000", "2000000010001000000"):  # 17 и 19 цифр
+            self.assertIsNone(find_registration(header + f"01.02.2025, {number}"), number)
+        first = "2000000000000000000"
+        self.assertEqual(find_registration(header + f"01.02.2020, {first}"), ("01.02.2020", first))
+
+    def test_number_before_date(self):
+        text = "Реєстраційний номер: 2000000000000000000\nДата реєстрації: 01.02.2020"
+        self.assertEqual(find_registration(text), ("01.02.2020", "2000000000000000000"))
+
+    def test_reopened_business(self):
+        header = ("Дата та номер запису в Єдиному державному реєстрі юридичних осіб, "
+                  "фізичних осіб-підприємців та громадських формувань:\n")
+        text = (header + "Дата запису: 01.02.2010\nНомер запису: 20000000000000000\n"
+                + header + "Дата запису: 03.04.2020\nНомер запису: 2000000000000000000")
+        self.assertEqual(find_registration(text), ("03.04.2020", "2000000000000000000"))
+
+    def test_address_on_the_label_line(self):
+        text = "Адреса: Україна, 00000, Київська обл., село Прикладне, вул. Тестова,\nбудинок 1\nСтатус: зареєстровано"
+        self.assertEqual(parse(text)["kp_address"][0][0],
+                         "Україна, 00000, Київська обл., село Прикладне, вул. Тестова, будинок 1")
+
+    def test_address_is_not_a_record_number(self):
+        text = "Місцезнаходження реєстраційної справи\nРеєстраційний номер: 20000000000000000"
+        self.assertEqual(parse(text)["kp_address"], [])
+
+    def test_contacts_of_tax_office_and_bank(self):
+        tax = parse("ДЕРЖАВНА ПОДАТКОВА СЛУЖБА УКРАЇНИ\nтел.: (044) 000-00-00 a@example.com")
+        self.assertEqual((tax["kp_phone"], tax["kp_email"]), ([], []))
+        self.assertEqual(parse("help@pb.ua, office@tax.gov.ua")["kp_email"], [])
+
+    def test_individual_documents(self):
+        certificate = ("ДОВІДКА ПРО ВНЕСЕННЯ ВІДОМОСТЕЙ ДО ЄДИНОГО ДЕРЖАВНОГО ДЕМОГРАФІЧНОГО РЕЄСТРУ\n"
+                       "Прізвище ТЕСТЕНКО\nІм'я ПЕТРО\nПо батькові ІВАНОВИЧ\nМісце проживання\n"
+                       "С. ПРИКЛАДНЕ КИЇВСЬКА ОБЛАСТЬ ВУЛ. ТЕСТОВА\nБУД. 1 УКРАЇНА\nДата реєстрації: 01.01.2020\n"
+                       "Паспорт громадянина України\n\nНомер 000000000 Дата видачі 02.02.2022\n"
+                       "Паспорт громадянина України для виїзду за кордон\nНомер АА000000 Дата видачі 03.03.2023")
+        fields = merge([("a.pdf", "text", certificate)], "fiz")
+        self.assertEqual([fields[k]["value"] for k in ("kp_name", "kp_address", "kp_passport", "kp_passport_date")],
+                         ["Тестенко Петро Іванович", "С. ПРИКЛАДНЕ КИЇВСЬКА ОБЛАСТЬ ВУЛ. ТЕСТОВА БУД. 1",
+                          "№ 000000000", "02.02.2022"])
+        card = "КАРТКА платника податків\nповідомляє, що ТЕСТЕНКО ПЕТРО ІВАНОВИЧ:\nдата народження 01.01.1970"
+        self.assertEqual(merge([("a.jpg", "ocr", card)], "fiz")["kp_name"]["value"], "Тестенко Петро Іванович")
+        # адрес помещения и чужие имена из других документов в поля физлица не идут
+        other = merge([("b.pdf", "text", "ФОП Чужий Петро Іванович\nМісцезнаходження: м. Київ, вул. Інша, 2")], "fiz")
+        self.assertEqual((other["kp_name"]["value"], other["kp_address"]["value"]), ("", ""))
+
+    def test_record_number_and_vat_account(self):
+        found = parse("16.11.2016, 1 072 102 0000 0000000\nUA00 899998 0000000000000000000")
+        self.assertEqual((found["kp_phone"], found["kp_iban"]), ([], []))
+
+
 class Prepared(unittest.TestCase):
     VALUES = {"type": "tov", "contract_number": "7/26", "doc_number": "2", "city": "Харків",
               "contract_date": "2026-03-05", "act_date": "2026-11-20", "end_date": "2026-12-15",
@@ -132,10 +191,15 @@ class Prepared(unittest.TestCase):
 
     def test_lease_names(self):
         names = [template_name(f"{name}.docx") for name in LEASE_FILES]
-        self.assertEqual(len(set(names)), 17)
+        self.assertEqual(len(set(names)), 46)
+        convert, lease, skipped = sort_files([Path("ДУ про пролонгацію ОРЕНДИ для ТОВ УК ПП АТ (універсальна).docx")])
+        self.assertEqual(list(lease), ["lease_du_prolong_tov_director", "lease_du_prolong_tov_rep"])
+        self.assertEqual(template_name("Дог оренди ЮО вул. поштомат для ТОВ УК ПП АТ -  Директор (ЕДО) 01.03.25 (1).docx"),
+                         "lease_contract_tov_outdoor_director")
+        self.assertEqual(template_name("АПП поверн ФО Представник.docx"), "lease_act_return_fiz_rep")
         self.assertEqual(template_name("дог оренди фоп вуличний  поштомат - представник 05.02.2027.docx"),
                          "lease_contract_fop_outdoor_rep")
-        self.assertIsNone(template_name("Дог оренди ФО вуличний поштомат представник 01.03.2025.docx"))
+        self.assertIsNone(template_name("Дог суборенди ФО внутрішній поштомат представник 01.03.2025.docx"))
 
     def test_unknown_files_are_skipped(self):
         convert, lease, skipped = sort_files([Path(name) for name in (
@@ -200,7 +264,7 @@ class Lease(unittest.TestCase):
             source, target = Path(folder) / "in.docx", Path(folder) / "out.docx"
             doc.save(source)
             _, left = prepare_lease(source, target, name)
-            data = fill(dict(self.VALUES, document=name.split("_")[1]), target)
+            data = fill(dict(self.VALUES, document=re.match(r"lease_(\w+?)_(?:fop|fiz|tov)_", name).group(1)), target)
         self.assertEqual(left, [])
         text = document_text(data)
         self.assertNotIn("{", text)
@@ -244,14 +308,17 @@ class Lease(unittest.TestCase):
 
         text = self.convert("lease_act_return_fop_rep", build)
         for expected in ("АКТ №2", "№ 7/26 від «05» березня 2026 року", "№ 15 від 10.01.2026 року",
-                         "площею 2,5 кв.м.", "вул. Тестова, 2, площа 1,5 м2"):
+                         "площею 2,5 кв.м.", "вул. Тестова, 1, площа 1 (один) м2",
+                         "вул. Тестова, 2, площа 1,5 м2"):
             self.assertIn(expected, text)
         self.assertNotIn("приклад", text)
 
     def test_choice_of_template(self):
         with tempfile.TemporaryDirectory() as folder:
             for name in ("lease_contract_fop_indoor_rep", "lease_act_death_fop_rep", "lease_du_stop_fop_director"):
-                (Path(folder) / f"{name}.docx").touch()
+                doc = Document()
+                doc.add_paragraph("{{kp_bank}}" if "du_stop" in name else "{{city_full}}")
+                doc.save(Path(folder) / f"{name}.docx")
             with mock.patch("blankomat.fill.TEMPLATES", Path(folder)):
                 self.assertIsNotNone(find_template("contract", "fop", "rep", "lease", "indoor"))
                 for args in (("contract", "fop", "rep", "lease", "outdoor"), ("contract", "fop", "rep", "lease"),
@@ -262,7 +329,19 @@ class Lease(unittest.TestCase):
         self.assertEqual(list(documents), ["contract", "act_death", "du_stop"])
         self.assertEqual(list(documents["contract"]["placements"]), ["indoor"])
         self.assertEqual(list(documents["act_death"]["signers"]), ["rep"])
-        self.assertIn("kp_bank", documents["du_stop"]["fields"])
+        # спрашивается только то, что есть в шаблоне
+        self.assertEqual(list(documents["du_stop"]["fields"]), ["kp_bank"])
+        self.assertEqual(documents["contract"]["fields"], {})
+
+    def test_demo_without_real_templates(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shutil.copy(TEMPLATE_DIR / "demo_lease.docx", folder)
+            with mock.patch("blankomat.fill.TEMPLATES", Path(folder)):
+                self.assertEqual(list(app.builtin_documents("fiz", "lease")), ["contract"])
+                for kind in TYPES:
+                    text = document_text(fill(dict(self.VALUES, type=kind, family="lease", placement="indoor")))
+                    self.assertIn("ОРЕНДИ №7/26", text)
+                    self.assertNotIn("{", text)
 
     def test_manager_signs_as_representative(self):
         def build(doc):
@@ -276,17 +355,93 @@ class Lease(unittest.TestCase):
                          "менеджер Менеджер Марія Миколаївна 000"):
             self.assertIn(expected, text)
 
+    def test_individual(self):
+        def build(doc):
+            doc.add_paragraph("м. Київ")
+            doc.add_paragraph("Фізична особа — громадянин України _______, паспорт серія ___ № _______, "
+                              "виданий _______, реєстраційний номер облікової картки платника податків ______, "
+                              "яка зареєстрована за адресою: _______, далі")
+            doc.add_paragraph("складає 150 (сто п’ятдесят) гривень 00 коп.")
+            doc.add_paragraph("ФОРМА ЩОМІСЯЧНОГО АКТА")
+            doc.add_paragraph("РНОКПП Орендодавця")
+            doc.add_paragraph("КІНЕЦЬ ФОРМИ")
+            # заголовок и адрес в разных строках таблицы, между ними колонка компании
+            table = doc.add_table(rows=2, cols=2)
+            table.rows[0].cells[0].text = "Фізична особа – громадянин України _______"
+            table.rows[0].cells[1].text = "ТОВ «Зразок»"
+            table.rows[1].cells[0].text = "__________"
+            table.rows[1].cells[0].add_paragraph("в АТ «______»")
+
+        self.VALUES = dict(self.VALUES, type="fiz", city="с. Прикладне", kp_passport="серія ХХ № 000000",
+                           kp_passport_issuer="Тестовим РВ", kp_address="вул. Пробна, 3", kp_bank="АТ «Банк»")
+        text = self.convert("lease_contract_fiz_outdoor_rep", build)
+        for expected in ("с. Прикладне", "України Тест Петро Іванович, паспорт серія ХХ № 000000, виданий Тестовим РВ,",
+                         "податків 1234567899, яка зареєстрована за адресою: вул. Пробна, 3, далі",
+                         "складає 150 (сто п'ятдесят) гривень 00 коп.\n", "РНОКПП 1234567899", "вул. Пробна, 3", "в АТ «Банк»"):
+            self.assertIn(expected, text)
+        self.assertNotIn("м. с.", text)
+        self.assertNotIn("АТ «АТ", text)
+        self.assertEqual(text.count("Тест Петро Іванович"), 2)  # в реквизитах под именем идёт адрес
+
+    def test_legal_entity(self):
+        def build(doc):
+            for line in ("Товариство з обмеженою відповідальністю «_____», в особі директора _____, що діє на "
+                         "підставі Статуту, далі іменується «Орендодавець»",
+                         "ТОВ «Зразок», в особі директора Нашого Н.Н., що діє на підставі Статуту, «Орендар»",
+                         "Товариство з обмеженою відповідальністю", "«__________»", "Код за ЄДРПОУ _______",
+                         "Юр.Адреса_______,_______ обл.,", "м. _______, вул. _______, буд. __",
+                         "Директор __________ ________", "Директор __________ Іван ТЕСТ", "ТОВ «_______»", "________",
+                         "Директор", "________ ____._____. ______"):
+                doc.add_paragraph(line)
+            doc.add_paragraph("ФОРМА ЩОМІСЯЧНОГО АКТА")
+            doc.add_paragraph("Код ЄДРПОУ Орендодавця")
+            doc.add_paragraph("КІНЕЦЬ ФОРМИ")
+
+        self.VALUES = dict(self.VALUES, type="tov", kp_name="Приватне підприємство «Ромашка»",
+                           kp_short_name="ПП «Ромашка»", kp_edrpou="00000000", kp_address="м. Тестів, вул. Пробна, 3",
+                           kp_signer_position="Керівник", kp_signer_name="Тест Петро Іванович",
+                           kp_signer_genitive="керівника Теста П.І.", kp_signer_basis="Наказу",
+                           company_director="Нашого Н.Н.")
+        text = self.convert("lease_contract_tov_outdoor_director", build)
+        for expected in ("Приватне підприємство «Ромашка», в особі керівника Теста П.І., що діє на підставі Наказу",
+                         "Нашого Н.Н., що діє на підставі Статуту", "ЄДРПОУ 00000000",
+                         "Юр. адреса: м. Тестів, вул. Пробна, 3", "Керівник ______________ Тест П.І.",
+                         "Директор __________ Іван ТЕСТ", "ПП «Ромашка»\nм. Тестів, вул. Пробна, 3"):
+            self.assertIn(expected, text)
+        self.assertNotIn("Товариство з обмеженою", text)
+        self.assertIn("Керівник\n______________ Тест П.І.", text)
+        self.assertNotIn("РНОКПП", text)
+
+    def test_city(self):
+        def build(doc):
+            doc.add_paragraph("м. ______")
+
+        for city, expected in (("Харків", "м. Харків"), ("смт Прикладне", "смт Прикладне"), ("Сміла", "м. Сміла")):
+            self.VALUES = dict(self.VALUES, city=city)
+            self.assertEqual(self.convert("lease_du_stop_fop_rep", build).strip(), expected)
+
     def test_local_templates(self):
         """Настоящие шаблоны есть только на рабочей машине."""
         for path in sorted(TEMPLATE_DIR.glob("lease_*.docx")):
             with self.subTest(path.name):
-                document = path.stem.removeprefix("lease_").split("_fop")[0]
-                text = document_text(fill(dict(self.VALUES, document=document), path))
+                document, kind = re.match(r"lease_(\w+?)_(fop|fiz|tov)_", path.stem).groups()
+                text = document_text(fill(dict(self.VALUES, document=document, type=kind), path))
                 self.assertNotIn("{", text)
                 self.assertIn("7/26", text)
 
 
 class Core(unittest.TestCase):
+    def test_empty_files_are_skipped(self):
+        def blank(form):
+            out = io.BytesIO()
+            Image.new("RGB", (200, 280), "white").save(out, form)
+            return out.getvalue()
+
+        # чистый лист не доходит до Tesseract
+        with mock.patch("blankomat.extract.ocr", side_effect=AssertionError("OCR не нужен")):
+            for name, data in (("a.pdf", blank("PDF")), ("b.png", blank("PNG")), ("c.pdf", b""), ("d.jpg", b"")):
+                self.assertEqual(extract(name, data), ("", "empty"), name)
+
     def test_checksums(self):
         self.assertTrue(iban_ok("UA213223130000026007233566001"))
         self.assertFalse(iban_ok("UA213223130000026007233566002"))
@@ -297,6 +452,8 @@ class Core(unittest.TestCase):
         self.assertEqual(amount_words("1"), "одна гривня 00 копійок")
         self.assertEqual(amount_words("2012.02"), "дві тисячі дванадцять гривень 02 копійки")
         self.assertEqual(amount_words("1000021.01"), "один мільйон двадцять одна гривня 01 копійка")
+        self.assertEqual(amount_rent("300"), "300 (триста) гривень 00 коп.")
+        self.assertEqual(amount_rent("1001.5"), "1 001 (одна тисяча одна) гривня 50 коп.")
 
     def test_changes_are_not_registration_and_old_phone_is_skipped(self):
         found = parse(

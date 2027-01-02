@@ -13,3 +13,4 @@ __pycache__/
 # заполненные договоры и документы КА (кроме шаблона) тоже не коммитим
 *.docx
 !templates_docx/demo.docx
+!templates_docx/demo_lease.docx

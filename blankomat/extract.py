@@ -124,33 +124,46 @@ def docx_text(data):
     return "\n".join(lines)
 
 
+def is_blank(image):
+    """Чистый белый лист: читать на нём нечего."""
+    return image.convert("L").getextrema()[0] >= 250
+
+
 def pdf_text(data):
-    """Возвращает (текст, был ли нужен OCR)."""
+    """-> (текст, способ: 'text' | 'ocr' | 'empty')."""
     pdf = pypdfium2.PdfDocument(data)
     pages, used_ocr = [], False
     try:
         for page in pdf:
             text = page.get_textpage().get_text_bounded()
             if len(text.strip()) < 50:  # скан без текстового слоя
-                text = ocr(page.render(scale=300 / 72).to_pil())
-                used_ocr = True
+                image = page.render(scale=300 / 72).to_pil()
+                if is_blank(image):
+                    if not text.strip():
+                        continue
+                else:
+                    text = ocr(image)
+                    used_ocr = True
             pages.append(text)
     finally:
         pdf.close()
-    return "\n".join(pages).replace("\r", ""), used_ocr
+    method = "ocr" if used_ocr else "text" if pages else "empty"
+    return "\n".join(pages).replace("\r", ""), method
 
 
 def extract(filename, data):
-    """-> (текст, способ: 'text' | 'ocr')."""
+    """-> (текст, способ: 'text' | 'ocr' | 'empty'). Пустые файлы не ошибка, их пропускают."""
     suffix = Path(filename).suffix.lower()
+    if not data:
+        return "", "empty"
     try:
         if suffix == ".pdf":
-            text, used_ocr = pdf_text(data)
-            return text, "ocr" if used_ocr else "text"
+            return pdf_text(data)
         if suffix == ".docx":
             return docx_text(data), "text"
         if suffix in IMAGE_SUFFIXES:
-            return ocr(Image.open(io.BytesIO(data))), "ocr"
+            image = Image.open(io.BytesIO(data))
+            return ("", "empty") if is_blank(image) else (ocr(image), "ocr")
     except ExtractError:
         raise
     except Exception as e:

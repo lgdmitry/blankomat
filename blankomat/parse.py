@@ -18,9 +18,10 @@ NAME_PATTERNS = [
 ]
 # перед цифрами любые 1-4 заглавные буквы: распознавание искажает «UA»
 IBAN = r"(?<![A-Za-zА-ЯІЇЄа-яіїє])[A-ZА-ЯІЇЄ]{1,4}[ \t]?(?:\d[ \t]?){27}(?<![ \t])(?!\d)"
-PHONE = r"(?<![\d+])(?:\+?38)?[ \-]?\(?0\d{2}\)?[ \-]?\d{3}[ \-]?\d{2}[ \-]?\d{2}(?!\d)"
+# только существующие коды: иначе телефоном становится кусок номера записи из ЄДР
+PHONE = r"(?<![\d+])(?:\+?38)?[ \-]?\(?0(?:[34569]\d|7[357])\)?[ \-]?\d{3}[ \-]?\d{2}[ \-]?\d{2}(?!\d)"
 EMAIL = r"[A-Za-z0-9_.+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+"
-ADDRESS_HINT = r"^україна\b|\d{5}|обл\b|обл\.|місто|\bм\.|вул|\bс\.|смт|просп|пров\."
+ADDRESS_HINT = r"^україна\b|(?<!\d)\d{5}(?!\d)|обл\b|обл\.|місто|\bм\.|вул|\bс\.|смт|просп|пров\."
 # адрес переносится на следующие строки: по каким признакам строка его продолжает
 ADDRESS_PART = (r"^\d{5}\b|\b(?:вул|буд|кв|корп|оф|м|с)\.|\b(?:вулиця|будинок|квартира|корпус|офіс|місто|село|"
                 r"селище|смт|проспект|просп|провулок|пров|бульвар|площа|шосе|район|р-н|область|обл)\b")
@@ -30,6 +31,12 @@ ADDRESS_OPEN = (r"(?:,|\b(?:м|с|вул|буд|кв|обл|просп|пров)
 ADDRESS_END = (r"[:@]|адрес|місцезнаходж|провадження|господар|пошти|\bтел|рнокпп|єдрпоу|\bіпн\b|iban|"
                r"\bUA\d|\bмфо\b|банку?\b|\bдата\b")
 ADDRESS_LINES = 4
+
+# телефон и email в шапке налоговой или банка принадлежат им, а не КА
+FOREIGN_HEADER = r"(?:податкова|фіскальна)\s+служба|комерц[іi]йний\s+банк|\bбанк[\"»]\s*\n\s*телефон"
+FOREIGN_EMAIL = r"[@.](?:gov\.ua|pb\.ua)$"
+# счёт для электронного администрирования НДС (МФО 899998) не расчётный
+VAT_ACCOUNT_MFO = "899998"
 
 ADDRESS_LABELS = [
     (r"податкова адреса", 3),
@@ -70,7 +77,7 @@ def find_address(text):
             m = re.search(label, line, re.I)
             if not m:
                 continue
-            after_colon = line[m.end():].partition(":")[2].strip()
+            after_colon = line[m.start():].partition(":")[2].strip()  # двоеточие бывает частью подписи
             candidates = [after_colon] + lines[i + 1:i + 4]
             for j, value in enumerate(candidates):
                 if not re.search(ADDRESS_HINT, value, re.I) or "господарювання" in value or "пошти" in value:
@@ -84,10 +91,15 @@ def find_address(text):
                 break
 
 
+def is_change_record(number):
+    """Номер записи об изменениях: в нём после кода регистратора стоит 001 (в длинных 010)."""
+    return (len(number) == 17 and number[4:7] == "001") or (len(number) == 19 and number[7:10] == "010")
+
+
 def find_registration(text):
     """Дата и номер именно первой регистрации, а не регистрации изменений."""
-    number = r"(\d(?:[ \t]?\d){14,24})"
-    date = r"(\d{2}\.\d{2}\.\d{4})"
+    number = r"(?P<number>\d(?:[ \t]?\d){14,24})"
+    date = r"(?P<date>\d{2}\.\d{2}\.\d{4})"
     # заголовок без уточнения, о какой записи речь; в PDF вместо дефиса бывает служебный символ
     registry = (r"Дата\s+та\s+номер\s+запису\s+в\s+Єдиному\s+державному\s+реєстрі\s+юридичних\s+осіб,\s*"
                 r"фізичних\s+осіб\W{0,5}підприємців\s+та\s+громадських\s+формувань\s*:")
@@ -96,21 +108,54 @@ def find_registration(text):
              (r"Дата\s+державної\s+реєстрації", r"Номер\s+державної\s+реєстрації")]
     patterns = [
         rf"{registry}\s*{date}\s*,\s*{number}",
+        rf"{registry}\s*Дата\s+запису\s*:\s*{date}\s+Номер\s+запису\s*:\s*{number}",
         *(rf"{d}\s*:\s*{date}.{{0,200}}?{n}\s*:\s*{number}" for d, n in pairs),
+        # в коротком витяге сначала номер, потом дата, строка за строкой
+        rf"Реєстраційний\s+номер\s*:\s*{number}\s+Дата\s+реєстрації\s*:\s*{date}",
         rf"Дата та номер запису[^:]*?про проведення\s+державної\s+реєстрації(?!\s+змін)[^:]*:\s*{date}[,;\s]+(?:№\s*)?{number}",
         rf"Назва запису:\s*Державна\s+реєстрація\s+фізичної\s+особи.*?Дата та час запису:\s*{date}[\d: \t]*\s+Номер запису:\s*{number}",
     ]
     for pattern in patterns:
-        m = re.search(pattern, text, re.I | re.S)
-        if m:
-            return m.group(1), re.sub(r"\s", "", m.group(2))
+        records = [(m["date"], re.sub(r"\s", "", m["number"])) for m in re.finditer(pattern, text, re.I | re.S)]
+        records = [r for r in records if not is_change_record(r[1])]
+        if records:
+            # ФОП могли закрыть и открыть заново: действует последняя регистрация
+            return max(records, key=lambda r: r[0].split(".")[::-1])
     return None
+
+
+def parse_person(text, found):
+    """Физлицо: только карточка РНОКПП и довідка из демографического реестра, там всё подписано.
+
+    Паспорта и прочие документы не читаются: на них несколько людей или мусор вместо букв.
+    """
+    # карточка платника податків: «повідомляє, що ПРІЗВИЩЕ ІМ'Я ПО БАТЬКОВІ»
+    for m in re.finditer(rf"повідомляє,?\s+що:?\s+({WORD})\s+({WORD})\s+({WORD})", text):
+        found["person_name"].append((title_name(" ".join(m.groups())), 3))
+
+    if not re.search(r"демографічного\s+реєстру", text, re.I):
+        return
+    m = re.search(rf"Прізвище[ \t]+({WORD})\s+Ім.я[ \t]+({WORD})\s+По\s+батькові[ \t]+({WORD})", text)
+    if m:
+        found["person_name"].append((title_name(" ".join(m.groups())), 3))
+    m = re.search(r"Місце\s+проживання[ \t]*\n(.{10,250}?)\n\s*Дата\s+реєстрації", text, re.S)
+    if m:
+        address = re.sub(r"\s+УКРАЇНА$", "", " ".join(m.group(1).split()))
+        found["residence"].append((address, 3))
+    # сразу после названия идёт номер: у загранпаспорта между ними «для виїзду за кордон»
+    m = re.search(r"Паспорт\s+громадянина\s+України\s*\n\s*Номер\s+(\d{9})\s+Дата\s+видачі\s+(\d\d\.\d\d\.\d{4})",
+                  text)
+    if m:
+        found["kp_passport"].append((f"№ {m.group(1)}", 3))
+        found["kp_passport_date"].append((m.group(2), 3))
 
 
 def parse(text):
     """-> {поле: [(значение, оценка), ...]} для одного документа."""
-    found = {key: [] for key in TYPES["fop"]["fields"]}
+    keys = [*TYPES["fop"]["fields"], "person_name", "residence", "kp_passport", "kp_passport_date"]
+    found = {key: [] for key in keys}
     text = drop_old_values(text.replace("\u00a0", " "))
+    parse_person(text, found)
 
     for pattern, score in NAME_PATTERNS:
         for m in re.finditer(pattern, text, re.M):
@@ -118,7 +163,8 @@ def parse(text):
 
     for m in re.finditer(IBAN, text):
         iban = "UA" + re.sub(r"\D", "", m.group(0))
-        found["kp_iban"].append((iban, 3 if iban_ok(iban) else 1))
+        if iban[4:10] != VAT_ACCOUNT_MFO:
+            found["kp_iban"].append((iban, 3 if iban_ok(iban) else 1))
     rest = re.sub(IBAN, " ", text)  # чтобы цифры счёта не приняли за код или телефон
 
     for m in re.finditer(r"(?<![\d+])\d{10}(?!\d)", rest):
@@ -137,10 +183,12 @@ def parse(text):
     for address, score in find_address(text):
         found["kp_address"].append((address, score))
 
-    for m in re.finditer(PHONE, rest):
-        found["kp_phone"].append((format_phone(m.group(0)), 2))
-    for m in re.finditer(EMAIL, rest):
-        found["kp_email"].append((m.group(0).lower(), 2))
+    if not re.search(FOREIGN_HEADER, text[:500], re.I):
+        for m in re.finditer(PHONE, rest):
+            found["kp_phone"].append((format_phone(m.group(0)), 2))
+        for m in re.finditer(EMAIL, rest):
+            if not re.search(FOREIGN_EMAIL, m.group(0).lower()):
+                found["kp_email"].append((m.group(0).lower(), 2))
 
     m = re.search(r"(?<![\d.])([1-4])\s+груп[аи]\b", text)
     if m:
@@ -158,7 +206,13 @@ def merge(documents, kind="fop"):
     fields, auto = TYPES[kind]["fields"], TYPES[kind]["auto"]
     pool = {key: [] for key in fields}
     for filename, method, text in documents:
-        for key, values in parse(text).items():
+        found = parse(text)
+        if kind == "fiz":
+            # общие правила тут не годятся: в документах бывают чужие имена и адрес самого помещения
+            found["kp_name"], found["kp_address"] = found["person_name"], found["residence"]
+        else:
+            found["kp_name"] += found["person_name"]
+        for key, values in found.items():
             # при равной оценке текстовый слой надёжнее распознавания
             if key in auto:
                 pool[key] += [(score, method == "text", value, filename) for value, score in values]
@@ -189,7 +243,7 @@ def merge(documents, kind="fop"):
             options = [o for o in options if o["score"] > 1 or o is best]
             if len(options) > 1:
                 warnings.append("В документах несколько разных значений, проверьте")
-        if best and best["source"] in photos and key in ("kp_name", "kp_address", "kp_email"):
+        if best and best["source"] in photos and key in ("kp_name", "kp_address", "kp_email", "kp_passport"):
             warnings.append("Распознано с фото: сверьте по буквам, проверить автоматически нечем")
         result[key] = {
             "label": label,

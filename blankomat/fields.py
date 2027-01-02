@@ -19,7 +19,7 @@ TYPES = {
         },
     },
     "tov": {
-        "label": "ТОВ",
+        "label": "Юрособа (ТОВ, УК, ПП, АТ)",
         "fields": {
             "kp_name": "Повна назва (Товариство з … «…»)",
             "kp_short_name": "Скорочена назва (ТОВ «…»)",
@@ -53,7 +53,8 @@ TYPES = {
             "kp_phone": "Телефон",
             "kp_email": "Email",
         },
-        "auto": ["kp_code", "kp_iban", "kp_phone", "kp_email"],
+        "auto": ["kp_name", "kp_code", "kp_passport", "kp_passport_date", "kp_address", "kp_iban", "kp_phone",
+                 "kp_email"],
     },
 }
 TYPES["fop"]["auto"] = list(TYPES["fop"]["fields"])
@@ -68,11 +69,12 @@ LEASE_INPUTS = {
     "kp_tax_status": {"label": "Фраза в договорі: «Орендодавець підтверджує, що …»"},
     "kp_accountant_name": {"label": "Відповідальний за бухоблік орендодавця (ПІП)"},
     "kp_accountant_phone": {"label": "Його телефон"},
-    "kp_bank": {"label": "Банк орендодавця (назва)"},
+    "kp_bank": {"label": "Банк орендодавця (повністю: «АТ КБ «ПРИВАТБАНК»)"},
     "vat": {"label": "Орендна плата", "options": ["", "з ПДВ", "без ПДВ"]},
     "price_change": {"label": "Орендну плату", "options": ["", "збільшити", "зменшити"]},
     "holiday_from": {"label": "Канікули з", "type": "date"},
     "holiday_to": {"label": "Канікули по", "type": "date"},
+    "prolong_to": {"label": "Продовжити договір до", "type": "date"},
     "death_certificate": {"label": "Свідоцтво про смерть (серія і номер)"},
     "grace_month_1": {"label": "Перший пільговий місяць («вересень 2026 р.»)"},
     "grace_month_2": {"label": "Другий пільговий місяць"},

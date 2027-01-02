@@ -35,26 +35,43 @@ def triple(n, female):
     return [w for w in words if w]
 
 
-def amount_words(amount):
+def integer_words(n, female=False):
+    """Целое число прописью. female: род того, что считаем (гривня женского, метр мужского)."""
+    words = []
+    for power in range(3, -1, -1):
+        group = n // 1000**power % 1000
+        forms, unit_female = UNITS[power]
+        if group:
+            words += triple(group, unit_female if power else female)
+        if power and group:
+            words.append(plural(group, forms))
+    return " ".join(words or ["нуль"])
+
+
+def split_amount(amount):
+    """-> (гривны, копейки)"""
     amount = Decimal(amount).quantize(Decimal("0.01"), ROUND_HALF_UP)
     if not 0 <= amount < 10**12:
         raise ValueError("сумма вне допустимого диапазона")
-    hryvni, kopiiky = divmod(int(amount * 100), 100)
-    words = []
-    for power in range(3, -1, -1):
-        group = hryvni // 1000**power % 1000
-        forms, female = UNITS[power]
-        if group:
-            words += triple(group, female)
-        if power and group:
-            words.append(plural(group, forms))
-    words = words or ["нуль"]
-    words.append(plural(hryvni, UNITS[0][0]))
+    return divmod(int(amount * 100), 100)
+
+
+def amount_words(amount):
+    hryvni, kopiiky = split_amount(amount)
+    noun = plural(hryvni, UNITS[0][0])
     kop = plural(kopiiky, ("копійка", "копійки", "копійок"))
-    return f"{' '.join(words)} {kopiiky:02d} {kop}"
+    return f"{integer_words(hryvni, female=True)} {noun} {kopiiky:02d} {kop}"
 
 
 def amount_full(amount):
     amount = Decimal(amount).quantize(Decimal("0.01"), ROUND_HALF_UP)
     digits = f"{amount:,.2f}".replace(",", " ").replace(".", ",")
     return f"{digits} грн ({amount_words(amount)})"
+
+
+def amount_rent(amount):
+    """Как в шаблонах аренды: 300 (триста) гривень 00 коп."""
+    hryvni, kopiiky = split_amount(amount)
+    digits = f"{hryvni:,}".replace(",", " ")
+    noun = plural(hryvni, UNITS[0][0])
+    return f"{digits} ({integer_words(hryvni, female=True)}) {noun} {kopiiky:02d} коп."

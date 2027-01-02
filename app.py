@@ -4,6 +4,7 @@ import os
 import re
 import threading
 import webbrowser
+import zipfile
 from urllib.parse import quote
 
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
@@ -50,22 +51,31 @@ def fill_error(e):
     return jsonify(error=str(e)), 400
 
 
+def template_text(path):
+    with zipfile.ZipFile(path) as z:
+        return z.read("word/document.xml").decode("utf-8")
+
+
 def builtin_documents(kind, family):
     """Встроенные документы, для которых на этом компьютере есть шаблоны."""
     result = {}
     for document, (label, _) in FAMILIES[family][1].items():
         lease = family == "lease"
         places = list(PLACEMENTS) if lease and document == "contract" else [None]
-        found = [(s, p) for s in SIGNERS for p in places if find_template(document, kind, s, family, p)]
+        paths = {(s, p): find_template(document, kind, s, family, p) for s in SIGNERS for p in places}
+        found = [choice for choice, path in paths.items() if path]
         if not found:
             continue
+        # спрашиваем только то, что есть в шаблонах: у физлиц, например, нет выбора «с НДС»
+        # (конвертер кладёт каждое поле в один фрагмент, поэтому хватает поиска по тексту)
+        used = "".join(template_text(paths[choice]) for choice in found) if lease else ""
         # у приложений «нам платять» подписант не выбирается
         signers = {s: n for s, n in SIGNERS.items() if any(s == f for f, _ in found)}
         result[document] = {
             "label": label,
             "signers": signers if lease or document == "contract" else {},
             "placements": {p: n for p, n in PLACEMENTS.items() if any(p == f for _, f in found)},
-            "fields": {k: LEASE_INPUTS[k] for k in LEASE_FIELDS.get(document, [])} if lease else {},
+            "fields": {k: LEASE_INPUTS[k] for k in LEASE_FIELDS.get(document, []) if "{{%s}}" % k in used},
         }
     return result
 
@@ -123,6 +133,9 @@ def api_extract():
     for upload in request.files.getlist("files"):
         try:
             text, method = extract(upload.filename, upload.read())
+            if method == "empty":
+                files.append({"name": upload.filename, "method": method})
+                continue
             documents.append((upload.filename, method, text))
             files.append({"name": upload.filename, "method": method, "text": text})
         except ExtractError as e:
