@@ -63,9 +63,9 @@
 
 (на Linux `.venv/bin/python tools/prepare_templates.py папка`). Вид документа определяется по имени файла:
 
-Шаблоны аренды узнаются по таблице имён в `tools/lease_templates.py` (что в них подставляется:
+Шаблоны аренды и субаренды узнаются по таблицам имён в `tools/lease_templates.py` (что в них подставляется:
 [docs/lease_fop.md](docs/lease_fop.md), отличия для
-физлиц и юрлиц: [docs/lease_fiz.md](docs/lease_fiz.md), [docs/lease_tov.md](docs/lease_tov.md)). Договоры «нам платять» узнаются по словам «розміщення» или
+физлиц и юрлиц: [docs/lease_fiz.md](docs/lease_fiz.md), [docs/lease_tov.md](docs/lease_tov.md), субаренда: [docs/sublease.md](docs/sublease.md)). Договоры «нам платять» узнаются по словам «розміщення» или
 «платять» в имени, остальные файлы пропускаются. Для них:
 
 | В имени файла | Документ |

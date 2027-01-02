@@ -1,6 +1,6 @@
-"""Шаблоны аренды: прочерки, красные подсказки и примеры в таблицах превращаются в {{поля}}.
+"""Шаблоны аренды и субаренды: прочерки, красные подсказки и примеры в таблицах превращаются в {{поля}}.
 
-Вызывается из prepare_templates.py. Что куда подставляется: docs/lease_fop.md, lease_fiz.md и lease_tov.md.
+Вызывается из prepare_templates.py. Что куда подставляется: docs/lease_fop.md, lease_fiz.md, lease_tov.md и sublease.md.
 """
 import re
 
@@ -16,13 +16,13 @@ HOLIDAY = r"_+ _+ 202_"
 
 # Наши реквизиты: что вписано в шаблоне, берётся из настроек.
 COMPANY = [
-    (r"в особі директора ([^_{]+?), (?:який|що) діє", "company_director"),
+    (r"в особі +директора? ([^_{]+?), (?:який|що) діє", "company_director"),
     (r"^\s*(\d{5}, м\. [^_]+?)\s*$", "company_address"),
     (r"ЄДРПОУ:?\s*(\d{8})", "company_code"),
-    (r"IBAN:?\s*(UA\d{27})", "company_iban"),
+    (r"(?:IBAN:?|р/р)\s*(UA\d{27})", "company_iban"),
     (r"ІПН:?\s*(?:№\s*)?(\d{10,12})", "company_vat"),
     (r"e-?mail\s*:\s*([^\s_{]+@[^\s_{]+)", "company_email"),
-    (r"тел\.:?\s*(\d[\d \-()]+\d)", "company_phone"),
+    (r"[Тт]ел\.:?\s*(\d[\d \-()]+\d)", "company_phone"),
 ]
 
 # Действуют везде, в том числе в форме ежемесячного акта.
@@ -52,16 +52,15 @@ BODY = [
     (r"канікул з (%s) року по (%s)" % (HOLIDAY, HOLIDAY), "{{holiday_from}}", "{{holiday_to}}"),
     # красные подсказки
     (r"на підставі\s*((?:права власності, що підтверджується відповідними договорами )?"
-     r"вказати підставу.*?видалити\.?)", "{{premises_basis}}."),
-    (r"Орендодавець підтверджує, що (має статус .*?видалити[ .]*)$", "{{kp_tax_status}}."),
+     r"вказати підставу.*?видалити\.*)", "{{premises_basis}}."),
     (r"(Вказати ел\. пошту.*?видалити[ .]*)$", "{{kp_email}}."),
     (r"(змінити \(збільшити/зменшити.*?видалити\.\))", "{{price_change}}"),
     (r"\((з(?:і сплатою)? (?:ПДВ )?або без сплати ПДВ\..*?видалити\.)\)", "{{vat}}"),
     (r"складає (150 \(.*?коп\. без сплати або зі сплатою ПДВ.*?видалити\.\)?\.?)", "{{rent}} {{vat}}."),
     # акт с льготными месяцами: названия месяцев в оригинале вписаны словами
-    (r"за\s+(__\s+вересень\s+202_р\.)", "{{grace_month_1}}"),
-    (r"за\s+(__\s+жовтень\s+202_(?:\s+_+)?)", "{{grace_month_2}}"),
-    (r"з\s+(__\s+листопада\s+202_р\._*)", "{{grace_month_3}}"),
+    (r"за\s+(_+\s*вересень\s+202[_\d]р\._*)", "{{grace_month_1}}"),
+    (r"за\s+(_+\s*жовтень\s+202(?:_(?:\s+_+)?|\d_*))", "{{grace_month_2}}"),
+    (r"з\s+(_+\s*листопада\s+202[_\d]р\._*)", "{{grace_month_3}}"),
     (r"розмір щомісячної орендної плати складає (150 \(.*?коп\.)", "{{rent}}"),  # точка из «коп.»
     # у физлиц сумма без выбора «с НДС или без»
     (r"складає (150 \(.*?коп\.)\s*$", "{{rent}}"),
@@ -90,7 +89,8 @@ LINES = [
 # форма акта в приложении к договору: вместо прочерков там слова
 LESSOR = {"fop": "Фізична особа – підприємець {{kp_name}}", "fiz": "Фізична особа – громадянин України {{kp_name}}",
           "tov": "{{kp_name}}"}
-SIGNATURE_TOV = "{{kp_signer_position}} ______________ {{kp_short}}"
+SIGNATURE_LINE = "______________ {{kp_short}}"
+SIGNATURE_TOV = "{{kp_signer_position}} " + SIGNATURE_LINE
 FORM_LINES = [
     ("РНОКПП Орендодавця", "РНОКПП {{kp_code}}"),
     ("Підпис Орендодавця", "______________ {{kp_short}}"),
@@ -141,9 +141,34 @@ OUR_SIDE = {
             "Представник", "______________ {{manager_short}}"),
 }
 
+# субаренда: пролонгация у ФОП
+SUB_PROLONG = [
+    (r"^\s*(м\. Київ)", "{{city_top}}"),
+    (r"дію Договору до ([«“]_+[»”]\s*_+\s*20__)", "{{prolong_to}}"),
+    (r"і діє до ([«“]_+[»”]\s*_+\s*202_)\s*р\.", "{{prolong_to}}"),
+    (r"викласти п\.\s*(_+) Договору", "{{prolong_clause}}"),
+    (r"^\s*«(_+)\. Договір набирає", "{{prolong_clause}}"),
+    (r"обмежена (_+ \(_+\))", "{{prolong_count}}"),
+]
+# субаренда: приостановка оплаты; сроки и сумма в оригинале вписаны примером
+SUSPEND = [
+    (r"^\s*(м\. Київ)", "{{city_top}}"),
+    (r"^\s*від\s+(%s)\s*року\s*$" % DATE, "{{contract_date}}"),
+    (r"додаткову угоду\s*№\s*(_+)\s*від\s*(__\s*_+\s*202_)", "{{doc_number}}", "{{act_date}}"),
+    (r"приміщення\s*№\s*(_+)\s*від\s*(__\s*_+\s*202_)", "{{contract_number}}", "{{contract_date}}"),
+    (r"За період з (\d\d \S+ \d{4}) року по (\d\d \S+ \d{4}) року", "{{suspend_from}}", "{{suspend_to}}"),
+    (r"плата за (\S+ \d{4} року) становить (\d[^()]*\([^)]*\)), (у тому числі ПДВ)",
+     "{{resume_month}}", "{{resume_amount}}", "{{vat_included}}"),
+    (r"починаючи з (\d\d \S+ \d{4}) року", "{{suspend_from}}"),
+    (r"^\s*(_+, місто _+, вул\. _+, буд\. _+,?)", "{{kp_address}}"),
+    (r"(АТ КБ «_+»)", "{{kp_bank}}"),
+    (r"ІПН №\s*(_+)", " {{kp_vat}}"),
+]
+
 # эти строки формы ежемесячного акта остаются пустыми
 FORM_BLANKS = ("АКТ наданих послуг", "- представник", "- дпредставник",  # опечатка в одном оригинале
-               "___ грн.", "Загальний розмір орендної плати", "Сума ПДВ")
+               "___ грн.", "Загальний розмір орендної плати",
+               "Загальний розмір суборендної плати за _", "Сума ПДВ")
 
 # акт при смерти КА это заполненный образец: всё вписанное заменяется полями
 DEATH = [
@@ -156,7 +181,11 @@ DEATH = [
 ]
 
 PLACE = "{{r.place}}{% if r.area %}, площа {{r.area_text}} м2{% endif %}"
-ROW = ["{{r.n}}", PLACE, "{{r.config}}", "{{r.spot}}", "{{r.price}}{% if r.price %} грн.{% endif %}"]
+ROW = ["{{r.n}}", PLACE, "{{r.config}}", "{{r.spot}}", "{{r.price}}{% if r.price %} грн.{% endif %}",
+       # две последние колонки есть только в акте «Мережа»
+       "{% if r.basis %}{{r.basis}}{% else %}Договір оренди №_____ від ___________, укладений між "
+       "______________ та ______________, який діє до _____{% endif %}",
+       "Діє до {% if r.term %}{{r.term}}{% else %}___________{% endif %}"]
 
 
 def clear_red(p):
@@ -230,15 +259,21 @@ def unfilled(p):
 def prepare_lease(src, dst, name):
     """-> (найденные в шаблоне наши реквизиты, прочерки без правила)."""
     doc = Document(src)
-    document, kind = re.match(r"lease_(\w+?)_(fop|fiz|tov)_", name).groups()
+    family, document, kind = re.match(r"(lease|sublease)_(\w+?)_(fop|fiz|tov)_", name).groups()
     signer = name.rsplit("_", 1)[1]
+    sublease = family == "sublease"
+    # так КА называется в тексте; в аренде «Орендар» это мы
+    role, of_role = ("Орендар", "Орендаря") if sublease else ("Орендодавець", "Орендодавця")
     form_lines = [("Найменування Орендодавця", LESSOR[kind]), *(FORM_LINES_TOV if kind == "tov" else []), *FORM_LINES]
+    form_lines = [(start.replace("Орендодавця", of_role), new) for start, new in form_lines]
+    tax_status = [(role + r" підтверджує, що (має статус .*?видалити[ .]*)$", "{{kp_tax_status}}.")]
+    own_prolong = document == "du_prolong" and not sublease
     date_field = "{{contract_date}}" if document == "contract" else "{{act_date}}"
     found, left = {}, []
     strip_links(doc)
     round_sizes(doc)
 
-    if document == "du_prolong":
+    if own_prolong:
         prolong_signatures(doc, signer)
     if kind == "tov":
         for p in list(doc.element.body.iter(qn("w:p"))):
@@ -247,7 +282,8 @@ def prepare_lease(src, dst, name):
                 p.getparent().remove(p)
             else:
                 join_title(p)
-                position_title(p)
+                if not own_prolong:  # там обе подписи уже расставил prolong_signatures
+                    position_title(p)
 
     form = witnesses = False
     previous = ""
@@ -276,12 +312,18 @@ def prepare_lease(src, dst, name):
                 set_text(p, "______________________ ______________________")
                 continue
             witnesses = witnesses or "складено представниками" in original
-        if document == "du_prolong":
+        if own_prolong:
             apply(p, PROLONG)
             if "«Орендар»" in original:
                 put(p, r"в особі (_+), що діє на підставі (_+)", *OUR_SIDE[signer][:2])
+        elif document == "du_prolong":
+            apply(p, SUB_PROLONG)
+        elif document == "du_suspend":
+            apply(p, SUSPEND)
+        if document == "act_network":
+            put(p, r"^\s*АКТ\s*№\s*(1)\s*$", "{{doc_number}}")  # в оригинале вписан номер
         if kind == "tov":
-            if "«Орендодавець»" in original:
+            if f"«{role}»" in original or f"далі - {role})" in original:
                 apply(p, PREAMBLE_TOV)
             apply(p, LINES_TOV)
         apply(p, REFERENCES)
@@ -291,16 +333,21 @@ def prepare_lease(src, dst, name):
                     set_text(p, new)
                     break  # правило юрлица стоит раньше общего
         else:
-            apply(p, BODY)
+            apply(p, tax_status + BODY)
             if document == "contract":
                 put(p, r"^\s*(м\. Київ)\s*$", "{{city_top}}")  # место заключения в шапке
             if re.fullmatch(r"ПІП[\s_]+", original):
                 who = "kp_accountant_name" if "бухгалтерського" in previous else "manager_name"
                 put(p, r"^\s*ПІП\s*(_[_ ]*)", "{{%s}}" % who)
-            elif re.fullmatch(r"_+", original):
+            elif re.fullmatch(r"_+", original) and (
+                    previous in ("Директор", "{{kp_signer_position}}")
+                    or found.get("company_email", "\n") in previous):  # под нашими контактами
+                set_text(p, SIGNATURE_LINE)  # это линия подписи КА, а не его название
+            elif re.fullmatch(r"_+", original) and not own_prolong and not previous.startswith("email"):
                 # голый прочерк в реквизитах: после названия идёт адрес, иначе это название
                 # в ДУ заголовок и остальные реквизиты в разных строках таблицы, между ними колонка компании
-                put(p, r"(_+)", "{{kp_address}}" if address_next or previous.startswith("ФОП") else "{{kp_name}}")
+                put(p, r"(_+)", "{{kp_address}}" if address_next or (previous.startswith("ФОП") and "_" in previous)
+                    else "{{kp_name}}")
                 address_next = False
             else:
                 apply(p, LINES)
@@ -312,20 +359,27 @@ def prepare_lease(src, dst, name):
         put(p, r"РНОКПП(\{\{)", " {{")
         put(p, r"підприємець(\{\{)", " {{")
         put(p, r"\{\{contract_number(\}\})(?=від)", "}} ")
+        if "{{kp_address}}" in text_of(p):
+            address_next = False  # следующий голый прочерк уже не адрес
         clear_red(p)
         right_align(doc, p)
         if unfilled(p) and not (form and original.startswith(FORM_BLANKS)):
-            left.append(text_of(p).strip())
+            left.append((p, text_of(p).strip()))
         previous = original
 
     # вторая строка адреса в акте возврата: весь адрес уже в первой
     for p in list(doc.element.body.iter(qn("w:p"))):
         if re.fullmatch(r"\s*вул\. _+, буд\. _+\s*", text_of(p)):
             p.getparent().remove(p)
-            left = [line for line in left if line != text_of(p).strip()]
 
-    if document in ("act_accept", "act_grace", "act_return", "act_death", "du_price") and not premises_table(doc):
+    tables = ["act_accept", "act_network", "act_grace", "act_return", "act_death", "du_price"]
+    if sublease and kind == "fop":
+        tables.append("du_holiday")  # здесь это временное снижение платы по помещениям
+    if document in tables and not premises_table(doc):
         raise ValueError(f"{src}: не найдена таблица «№ п/п»")
+    # удалённые абзацы (примеры в таблице, вторая строка адреса) в отчёт не попадают
+    remaining = set(doc.element.body.iter(qn("w:p")))
+    left = [text for p, text in left if p in remaining and "{%" not in text_of(p)]
 
     # адрес почты компании встречается и внутри текста
     if email := found.get("company_email"):

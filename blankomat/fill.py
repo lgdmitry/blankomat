@@ -37,22 +37,38 @@ LEASE_DOCUMENTS = {
     "du_holiday": ("ДУ: орендні канікули", "ДУ канікули"),
     "du_prolong": ("ДУ: пролонгація договору", "ДУ пролонгація"),
 }
+# субаренда: то же, но КА сам арендует помещение
+SUBLEASE_DOCUMENTS = {
+    "contract": ("Договір суборенди", "Договір суборенди"),
+    "act_accept": LEASE_DOCUMENTS["act_accept"],
+    "act_network": ("Акт приймання-передачі (Мережа)", "Акт приймання"),
+    "act_grace": LEASE_DOCUMENTS["act_grace"],
+    "act_return": LEASE_DOCUMENTS["act_return"],
+    "du_stop": LEASE_DOCUMENTS["du_stop"],
+    "du_price": LEASE_DOCUMENTS["du_price"],
+    "du_holiday": ("ДУ: орендні канікули", "ДУ канікули"),
+    "du_suspend": ("ДУ: призупинення оплати та нова плата", "ДУ призупинення"),
+    "du_prolong": LEASE_DOCUMENTS["du_prolong"],
+}
 # какие поля из fields.LEASE_INPUTS спрашивать для документа
 LEASE_FIELDS = {
     "contract": ["premises_basis", "kp_tax_status", "kp_accountant_name", "kp_accountant_phone"],
     "act_accept": ["vat"],
+    "act_network": ["vat"],
     "act_grace": ["grace_month_1", "grace_month_2", "grace_month_3", "vat"],
     "act_death": ["death_certificate"],
     "du_stop": ["kp_bank"],
     "du_price": ["vat", "price_change", "kp_bank"],
-    "du_holiday": ["holiday_from", "holiday_to", "kp_bank"],
-    "du_prolong": ["prolong_to"],
+    "du_holiday": ["holiday_from", "holiday_to", "vat", "kp_bank"],
+    "du_suspend": ["suspend_from", "suspend_to", "resume_month", "resume_amount", "vat", "kp_bank"],
+    "du_prolong": ["prolong_to", "prolong_clause", "prolong_count"],
 }
 FAMILIES = {
     "placement": ("Розміщення поштоматів (нам платять)", DOCUMENTS),
     "lease": ("Оренда місця під поштомат (платимо ми)", LEASE_DOCUMENTS),
+    "sublease": ("Суборенда місця під поштомат (платимо ми)", SUBLEASE_DOCUMENTS),
 }
-PLACEMENTS = {"outdoor": "вуличний", "indoor": "внутрішній"}
+PLACEMENTS = {"outdoor": "вуличний", "indoor": "внутрішній", "network": "мережа"}
 SIGNERS = {"director": "директор", "rep": "представник за довіреністю"}
 
 # что подставить, если поле пустое: прочерк, чтобы дописать от руки
@@ -72,6 +88,8 @@ BLANKS = {
     "kp_bank": "______________", "vat": "______________", "price_change": "змінити",
     "death_certificate": "______________", "grace_month_1": "__________ 202_ р.",
     "grace_month_2": "__________ 202_ р.", "grace_month_3": "__________ 202_ р.",
+    # субаренда, см. docs/sublease.md
+    "resume_month": "__________ 202_ року", "prolong_clause": "___", "prolong_count": "__ (__________)",
 }
 BLANKS = {**{key: "______________" for key in SETTING_KEYS}, **BLANKS}
 
@@ -91,6 +109,11 @@ def long_date(iso):
     return f"«{d.day:02d}» {MONTHS[d.month - 1]} {d.year}"
 
 
+def plain_date(iso):
+    """Без кавычек: 01 грудня 2025"""
+    return long_date(iso).replace("«", "").replace("»", "") if iso else "__ __________ 202_"
+
+
 def number(text, what):
     cleaned = re.sub(r"[\s\u00a0]|грн\.?", "", str(text)).replace(",", ".")
     try:
@@ -107,7 +130,7 @@ def table_rows(rows):
     out, total, priced = [], Decimal(0), False
     rows = [r for r in rows if any(str(v).strip() for v in r.values())]
     for n, row in enumerate(rows or [{}], 1):
-        keys = ("config", "qty", "state", "place", "price", "area", "spot")
+        keys = ("config", "qty", "state", "place", "price", "area", "spot", "basis", "term")
         item = {k: str(row.get(k, "")).strip() for k in keys}
         if item["price"]:
             qty = number(item["qty"] or 1, f"Строка {n}, количество")
@@ -139,16 +162,17 @@ def find_template(document, kind, signer="director", family="placement", placeme
     """
     if family not in FAMILIES or document not in FAMILIES[family][1] or signer not in SIGNERS or kind not in TYPES:
         return None
-    if family == "lease":
-        if document == "contract" and placement not in PLACEMENTS:
+    if family != "placement":
+        if document == "contract" and (placement not in PLACEMENTS or (placement, family) == ("network", "lease")):
             return None
-        parts = ("lease", document, kind, placement if document == "contract" else None, signer)
+        parts = (family, document, kind, placement if document == "contract" else None, signer)
         path = TEMPLATES / f"{'_'.join(filter(None, parts))}.docx"
         if path.exists():
             return path
         # образец только там, где настоящих шаблонов аренды нет совсем
         demo = TEMPLATES / "demo_lease.docx"
-        if document == "contract" and demo.exists() and not any(TEMPLATES.glob("lease_*.docx")):
+        if family == "lease" and document == "contract" and demo.exists() \
+                and not any(TEMPLATES.glob("lease_*.docx")):
             return demo
         return None
     name = f"contract_{kind}_{signer}" if document == "contract" else document
@@ -213,6 +237,12 @@ def fill(values, template=None):
                                     or (values.get("contract_date") if document == "contract" else None))
     for key in ("end_date", "holiday_from", "holiday_to", "prolong_to"):
         context[key] = long_date(values.get(key))
+    for key in ("suspend_from", "suspend_to"):
+        context[key] = plain_date(values.get(key))
+    amount = str(values.get("resume_amount", "")).strip()
+    context["resume_amount"] = (amount_full(number(amount, "Плата після паузи")) if amount
+                                else "_____ грн (______________________________)")
+    context["vat_included"] = {"з ПДВ": "у тому числі ПДВ", "без ПДВ": "без ПДВ"}.get(context["vat"], context["vat"])
     manager = str(values.get("manager_name", "")).strip()
     context["manager_short"] = short_name(manager) if manager else "____________"
     base = str(values.get("contract_date") or "")

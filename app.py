@@ -60,7 +60,7 @@ def builtin_documents(kind, family):
     """Встроенные документы, для которых на этом компьютере есть шаблоны."""
     result = {}
     for document, (label, _) in FAMILIES[family][1].items():
-        lease = family == "lease"
+        lease = family != "placement"
         places = list(PLACEMENTS) if lease and document == "contract" else [None]
         paths = {(s, p): find_template(document, kind, s, family, p) for s in SIGNERS for p in places}
         found = [choice for choice, path in paths.items() if path]
@@ -75,7 +75,9 @@ def builtin_documents(kind, family):
             "label": label,
             "signers": signers if lease or document == "contract" else {},
             "placements": {p: n for p, n in PLACEMENTS.items() if any(p == f for _, f in found)},
-            "fields": {k: LEASE_INPUTS[k] for k in LEASE_FIELDS.get(document, []) if "{{%s}}" % k in used},
+            "fields": {k: LEASE_INPUTS[k] for k in LEASE_FIELDS.get(document, [])
+                       if "{{%s}}" % ("vat_included" if (document, k) == ("du_suspend", "vat") else k) in used},
+            "table": "for r in rows" in used,
         }
     return result
 

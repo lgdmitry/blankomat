@@ -22,7 +22,7 @@ from blankomat.parse import find_registration, merge, parse
 from blankomat.settings import KEYS
 from blankomat.validate import iban_ok, rnokpp_ok
 from blankomat.words import amount_rent, amount_words
-from tools.lease_templates import FILES as LEASE_FILES, template_name
+from tools.lease_templates import FILES as LEASE_FILES, SUBLEASE as SUBLEASE_FILES, template_name
 from tools.prepare_lease import prepare_lease
 from tools.prepare_templates import identify, prepare, sort_files
 
@@ -199,7 +199,11 @@ class Prepared(unittest.TestCase):
         self.assertEqual(template_name("АПП поверн ФО Представник.docx"), "lease_act_return_fiz_rep")
         self.assertEqual(template_name("дог оренди фоп вуличний  поштомат - представник 05.02.2027.docx"),
                          "lease_contract_fop_outdoor_rep")
-        self.assertIsNone(template_name("Дог суборенди ФО внутрішній поштомат представник 01.03.2025.docx"))
+        self.assertEqual(template_name("Дог суборенди ФО внутрішній поштомат представник 01.03.2025.docx"),
+                         "sublease_contract_fiz_indoor_rep")
+        names = [template_name(f"{name}.docx") for name in SUBLEASE_FILES]
+        self.assertEqual(len(set(names)), 40)
+        self.assertIsNone(template_name("Копия ДУ зміна вартості дог послуг з утримання обладнання УК ТОВ представник.docx"))
 
     def test_unknown_files_are_skipped(self):
         convert, lease, skipped = sort_files([Path(name) for name in (
@@ -264,7 +268,7 @@ class Lease(unittest.TestCase):
             source, target = Path(folder) / "in.docx", Path(folder) / "out.docx"
             doc.save(source)
             _, left = prepare_lease(source, target, name)
-            data = fill(dict(self.VALUES, document=re.match(r"lease_(\w+?)_(?:fop|fiz|tov)_", name).group(1)), target)
+            data = fill(dict(self.VALUES, document=re.match(r"\w*?lease_(\w+?)_(?:fop|fiz|tov)_", name).group(1)), target)
         self.assertEqual(left, [])
         text = document_text(data)
         self.assertNotIn("{", text)
@@ -420,11 +424,97 @@ class Lease(unittest.TestCase):
             self.VALUES = dict(self.VALUES, city=city)
             self.assertEqual(self.convert("lease_du_stop_fop_rep", build).strip(), expected)
 
+    def test_sublease_roles(self):
+        """В субаренде КА это «Орендар», а мы «Суборендар»."""
+        def build(doc):
+            for line in ("Товариство з обмеженою відповідальністю «_____», в особі директора _____, що діє на "
+                         "підставі Статуту, далі іменується «Орендар»",
+                         "ТОВ «Зразок», в особі  директора Нашого Н.Н., що діє на підставі Статуту, «Суборендар»",
+                         "Орендар підтверджує, що має статус платника податку. Червоний текст видалити.",
+                         "ФОРМА ЩОМІСЯЧНОГО АКТА", "Код ЄДРПОУ Орендаря", "КІНЕЦЬ ФОРМИ",
+                         "Товариство з обмеженою відповідальністю", "«__________»",
+                         "______, м. _____, вул._____________, буд. ____", "р/р UA213223130000026007233566001",
+                         "Тел. 000-00-00", "Директор", "____________"):
+                doc.add_paragraph(line)
+
+        self.VALUES = dict(self.VALUES, type="tov", kp_name="Приватне підприємство «Ромашка»", kp_edrpou="00000000",
+                           kp_short_name="ПП «Ромашка»", kp_address="м. Тестів", kp_signer_name="Тест Петро Іванович",
+                           kp_signer_genitive="керівника Теста П.І.", kp_tax_status="є платником єдиного податку",
+                           company_director="Нового Директора", company_iban="UA-НАШ", company_phone="111")
+        text = self.convert("sublease_contract_tov_outdoor_director", build)
+        for expected in ("«Ромашка», в особі керівника Теста П.І.", "Нового Директора", "є платником єдиного податку",
+                         "ЄДРПОУ 00000000", "р/р UA-НАШ", "Тел. 111", "«Ромашка»\nм. Тестів",
+                         "Директор\n______________ Тест П.І."):
+            self.assertIn(expected, text)
+        self.assertNotIn("Нашого", text)
+
+    def test_suspend(self):
+        def build(doc):
+            for line in ("м. Київ\t\t«___» _______ 202_ року",
+                         "уклали цю додаткову угоду № _ від __ ______ 202_ року до Договору суборенди "
+                         "нежитлового приміщення № _____ від __ ______ 202_ року",
+                         "За період з 01 грудня 2025 року по 31 травня 2026 року плата не нараховується.",
+                         "Суборендна плата за червень 2026 року становить 3 500,00 грн (три тисячі п'ятсот гривень "
+                         "00 копійок), у тому числі ПДВ.",
+                         "виникли починаючи з 01 грудня 2025 року.", "ФОП", "«_______»", "email: _____",
+                         "_________", "ФОП", "_______ _________"):
+                doc.add_paragraph(line)
+
+        self.VALUES = dict(self.VALUES, suspend_from="2027-01-01", suspend_to="2027-03-31",
+                           resume_month="квітень 2027 року", resume_amount="1200,5", vat="без ПДВ")
+        text = self.convert("sublease_du_suspend_fop_director", build)
+        for expected in ("м. Харків", "угоду № 2 від «20» листопада 2026 року", "№ 7/26 від «05» березня 2026 року",
+                         "з 01 січня 2027 року по 31 березня 2027 року", "за квітень 2027 року становить 1 200,50 грн "
+                         "(одна тисяча двісті гривень 50 копійок), без ПДВ.", "починаючи з 01 січня 2027 року",
+                         "______________ Тест П.І."):
+            self.assertIn(expected, text)
+        self.assertEqual(text.count("Тест Петро Іванович"), 1)  # пустая линия в подписи остаётся пустой
+
+    def test_prolong_and_network_act(self):
+        def prolong(doc):
+            for line in ("продовжити дію Договору до «___» _________ 20__ року, викласти п. ____ Договору:",
+                         "«___. Договір набирає чинності і діє до «___» ________202_ р.", "«___. Договір набирає чинності",
+                         "Кількість пролонгацій обмежена __ (__________) пролонгаціями."):
+                doc.add_paragraph(line)
+
+        self.VALUES = dict(self.VALUES, prolong_to="2027-12-31", prolong_clause="9.1", prolong_count="3 (трьома)")
+        text = self.convert("sublease_du_prolong_fop_director", prolong)
+        for expected in ("до «31» грудня 2027 року", "п. 9.1 Договору", "«9.1. Договір набирає",
+                         "обмежена 3 (трьома)"):
+            self.assertIn(expected, text)
+
+        def network(doc):
+            doc.add_paragraph("АКТ №1")
+            table = doc.add_table(rows=3, cols=7)
+            table.rows[0].cells[0].text = "№ п/п"
+
+        self.VALUES = dict(self.VALUES, rows=[{"place": "вул. Тестова, 1", "basis": "Договір №5", "term": "2027"},
+                                              {"place": "вул. Тестова, 2"}])
+        text = self.convert("sublease_act_network_tov_rep", network)
+        for expected in ("АКТ №2", "Договір №5", "Діє до 2027", "укладений між", "Діє до ___________"):
+            self.assertIn(expected, text)
+
+    def test_network_is_sublease_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            doc = Document()
+            doc.add_paragraph("{{vat_included}}")
+            for name in ("sublease_contract_tov_network_rep", "sublease_du_suspend_tov_director",
+                         "lease_contract_tov_indoor_rep"):
+                doc.save(Path(folder) / f"{name}.docx")
+            with mock.patch("blankomat.fill.TEMPLATES", Path(folder)):
+                self.assertIsNotNone(find_template("contract", "tov", "rep", "sublease", "network"))
+                self.assertIsNone(find_template("contract", "tov", "rep", "lease", "network"))
+                documents = app.builtin_documents("tov", "sublease")
+        self.assertEqual(list(documents["contract"]["placements"]), ["network"])
+        self.assertEqual(list(documents["du_suspend"]["fields"]), ["vat"])
+
     def test_local_templates(self):
         """Настоящие шаблоны есть только на рабочей машине."""
-        for path in sorted(TEMPLATE_DIR.glob("lease_*.docx")):
+        for path in sorted(TEMPLATE_DIR.glob("*lease_*.docx")):
+            if path.stem == "demo_lease":
+                continue
             with self.subTest(path.name):
-                document, kind = re.match(r"lease_(\w+?)_(fop|fiz|tov)_", path.stem).groups()
+                document, kind = re.match(r"\w*?lease_(\w+?)_(fop|fiz|tov)_", path.stem).groups()
                 text = document_text(fill(dict(self.VALUES, document=document, type=kind), path))
                 self.assertNotIn("{", text)
                 self.assertIn("7/26", text)

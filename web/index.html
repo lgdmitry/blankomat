@@ -122,7 +122,9 @@ const current = () => templates.find(t => t.id === $("#template").value);
 const builtin = () => $("#template").value.startsWith("builtin:");
 const documentKind = () => builtin() ? $("#template").value.slice(8) : "";
 const familyDocuments = () => TYPES[$("#type").value].families[$("#family").value]?.documents || {};
-const tableName = kind => kind && ($("#family").value === "lease" ? "lease_" + kind : kind);
+const leased = () => $("#family").value !== "placement";  // аренда и субаренда
+// у аренды таблица есть не в каждом документе, это видно по самому шаблону
+const tableName = kind => kind && (!leased() ? kind : familyDocuments()[kind]?.table ? "lease_" + kind : "");
 const PREMISES = [["place", "Адреса приміщення"], ["area", "Площа, м2"]];
 const RENT = [...PREMISES, ["config", "Найменування обладнання"], ["spot", "Розташування у приміщенні"],
   ["price", "Плата в місяць, грн"]];
@@ -135,6 +137,9 @@ const TABLES = {
     ["state", "Розташування у приміщенні"], ["price", "Щомісячна плата з ПДВ, грн"]]},
   lease_act_accept: {title: "3. Помещения", columns: RENT},
   lease_act_grace: {title: "3. Помещения", columns: RENT},
+  lease_act_network: {title: "3. Помещения", columns: [...RENT,
+    ["basis", "Підстава (договір оренди КА)"], ["term", "Суборенда діє до"]]},
+  lease_du_holiday: {title: "3. Помещения и временная плата", columns: RENT},
   lease_du_price: {title: "3. Помещения и новая плата", columns: RENT},
   lease_act_return: {title: "3. Возвращаемые помещения", columns: PREMISES},
   lease_act_death: {title: "3. Возвращаемые помещения", columns: PREMISES},
@@ -353,7 +358,7 @@ function showTemplate() {
   }
   drawExtra(info.fields || {});
 
-  const lease = $("#family").value === "lease";
+  const lease = leased();
   const used = new Set(t ? t.mapping.map(r => r.key) : []);
   const appendix = kind && kind !== "contract";
   $("#city").parentElement.hidden = own && !used.has("city");
